@@ -25,3 +25,13 @@ This project runs on Scrum. See [SCRUM.md](SCRUM.md) for the full setup (roles, 
 
 - A few short check-ins a week (async, via comments or chat) rather than a formal daily stand-up.
 - Sprint Review and Retrospective happen at the end of each sprint. See [SCRUM.md](SCRUM.md) for what each covers.
+
+## Project roles
+
+Roles have been appointed to each member to make sure everyone has a field where they have extra responsibility within. The roles are the following:
+
+- Jonathan - Rapportansvarig
+- Malin - Mjukvaruansvarig
+- Alice - Mjukvaruansvarig
+- Linus - Git-ansvarig
+- Emelie - Scrummaster
