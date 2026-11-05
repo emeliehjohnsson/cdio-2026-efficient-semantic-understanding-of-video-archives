@@ -1,5 +1,42 @@
 # CDIO 2026 - Efficient Semantic Understanding of Video Archives
 
+## Video processing batches
+
+Set `video_frame_ram_gb` in `src/config.py` to choose the raw RGB image budget
+per processing batch (decimal GB). The frame count is calculated once per video
+using the dimensions after resizing:
+`floor(GB * 1_000_000_000 / (processed_width * processed_height * 3))`.
+For example, 1 GB holds 5,086 RGB frames at 256×256 pixels. A budget smaller than
+one processed frame is rejected. Allow extra RAM for decoding one original frame,
+Pillow storage, Python objects, FFmpeg and processing modules; this setting is not
+a cap on total process memory.
+
+Both mains use `src/Utils/read_video_frames.py`. Frames are decoded sequentially
+with no sampling or FPS conversion. If either dimension exceeds 256 pixels, each
+frame is resized to exactly 256×256 with OpenCV's bilinear `INTER_LINEAR`
+interpolation; this changes the aspect ratio for nonsquare images. Frames already
+within 256×256 keep their original dimensions. Batches contain
+a fixed number of frames per video, except for the shorter final batch. Processing
+does not write extracted images or split video files to disk. The database stores
+inclusive frame indexes relative to the original video and one embedding per
+detected scene. Each batch is segmented independently, so a batch edge also splits
+any shot/scene crossing it. Rebuild the database to apply a different batch budget.
+
+FPS comes from the first video stream's metadata. If unavailable, it is estimated
+by counting frames decoded from the first second in a separate decoder pass.
+This is an estimate for variable-rate or subsecond clips and does not affect which
+frames are processed. Query fine search handles scenes crossing batch boundaries
+and streams matches into the debug MP4, using the first matching video's FPS and
+resolution for the combined output.
+
+Install the Python dependencies, including OpenCV, in your environment with
+`python3 -m pip install -r requirements.txt`. FFmpeg and ffprobe must be on `PATH`,
+as before. Run the existing regression checks with:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
 
 
 ## Getting started

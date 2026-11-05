@@ -1,7 +1,7 @@
 from PIL import Image
 import numpy as np
 
-def embed_scene(boundaries: list[tuple[int, int]], frames: list[Image.Image]) -> list[np.ndarray[np.dtype(float)]:
+def embed_scene(boundaries: list[tuple[int, int]], frames: list[Image.Image]) -> list[np.ndarray]:
     """
     Calculates scene embeddings form ordered list of frames with detected boundaries.
 

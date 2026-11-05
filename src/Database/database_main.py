@@ -6,14 +6,13 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 from config  import config
 import os
 import numpy as np
-import subprocess
-import tempfile
-from pathlib import Path
+from contextlib import closing
 from PIL import Image
 import json
 from SBD import shot_boundary_detection
 from scene_segmentation import scene_segmentation
 from embed_scene import embed_scene
+from Utils.read_video_frames import read_video_frame_batches
 
 def __init_database_element__():
     element = np.empty(1)
@@ -31,67 +30,6 @@ def __write_database__(database: dict):
     with open(config["json_database_path"], "w", encoding="utf-8") as fp:
         json.dump(database, fp, default=serialize_numpy)
 
-
-def __read_video_frames__(video_path):
-    # Get the dimensions of the first video stream.
-    result = subprocess.run([
-        "ffprobe",
-        "-v", "error",
-        "-select_streams", "v:0",
-        "-show_entries", "stream=width,height",
-        "-of", "json",
-        str(video_path),
-    ], capture_output=True, text=True, check=True)
-
-    stream = json.loads(result.stdout)["streams"][0]
-    width = stream["width"]
-    height = stream["height"]
-    frame_size = width * height * 3
-
-    command = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel", "error",
-        "-nostdin",
-        "-noautorotate",
-        "-i", str(video_path),
-        "-map", "0:v:0",
-        "-fps_mode", "passthrough",
-        "-c:v", "rawvideo",
-        "-pix_fmt", "rgb24",
-        "-f", "rawvideo",
-        "pipe:1",
-    ]
-
-    # Leave stderr inherited so errors are visible and cannot fill a pipe.
-    process = subprocess.Popen(command, stdout=subprocess.PIPE)
-
-    try:
-        while True:
-            # Pipe reads can be partial: collect exactly one frame.
-            data = bytearray()
-            while len(data) < frame_size:
-                chunk = process.stdout.read(frame_size - len(data))
-                if not chunk:
-                    break
-                data.extend(chunk)
-
-            if not data:
-                break
-
-            if len(data) != frame_size:
-                raise RuntimeError("FFmpeg returned an incomplete frame")
-
-            yield Image.frombytes("RGB", (width, height), bytes(data))
-
-        return_code = process.wait()
-        if return_code != 0:
-            raise subprocess.CalledProcessError(return_code, command)
-    finally:
-        process.stdout.close()
-        if process.poll() is None:
-            process.kill()
-        process.wait()
 
 def __boundary_detection(frames: list[Image.Image]) -> list[tuple[int, int]]:
     shot_index_list = shot_boundary_detection(frames)
@@ -114,10 +52,24 @@ def main():
 
         video_path = os.path.join(database_path, filename)
 
-        frames = list(__read_video_frames__(video_path))
-
-        scene_index_list = __boundary_detection(frames)
-        scene_embeddings = embed_scene(scene_index_list, frames)
+        scene_index_list = []
+        scene_embeddings = []
+        with closing(read_video_frame_batches(
+            video_path, config["video_frame_ram_gb"]
+        )) as batches:
+            for frame_start, frames in batches:
+                try:
+                    boundaries = __boundary_detection(frames)
+                    embeddings = embed_scene(boundaries, frames)
+                    # Modules use batch-local indexes; the database stores original indexes.
+                    scene_index_list.extend(
+                        (frame_start + start, frame_start + stop)
+                        for start, stop in boundaries
+                    )
+                    scene_embeddings.extend(embeddings)
+                finally:
+                    # Release this batch before the decoder builds the next one.
+                    frames.clear()
         database[filename] = (scene_index_list, scene_embeddings)
 
     print(f"database = {database}")

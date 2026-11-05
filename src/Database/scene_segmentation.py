@@ -12,16 +12,10 @@ def scene_segmentation(shot_boundaries: list[tuple[int, int]], frames: list[Imag
     Output:
         - scene segmentation: list of tuples of (start, end) frame indexes for scene boundaries, frames in a scene share semantic meaning.
     """
-    scenes = []
-    i = 0
-    while i < len(frames) - 45:
-        scenes.append((i, i + 44))
-        i = i + 45
+    scenes = [(start, min(start + 44, len(frames) - 1))
+              for start in range(0, len(frames), 45)]
 
-    if (len(frames) % 45) != 0:
-        scenes.append((i, len(frames) - 1))
-
-    print(f"first shot = {scenes[0]}, second shot = {scenes[1]}, second to last shot = {scenes[-2]}, last shot = {scenes[-1]}")
+    print(f"Detected {len(scenes)} scenes")
 
     return scenes
 
