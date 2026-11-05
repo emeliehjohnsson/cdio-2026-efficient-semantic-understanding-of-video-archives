@@ -3,8 +3,9 @@ import sys
 import json
 import os
 import numpy as np
-import tempfile
 import subprocess
+from itertools import chain
+from contextlib import closing
 from PIL import Image
 from text_embed import text_embed
 from coarse_search import coarse_search
@@ -14,6 +15,7 @@ from fine_search import fine_search
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
+from Utils.read_video_frames import read_video_frame_batches, read_video_metadata
 
 def __read_database__():
     database_path = config["json_database_path"]
@@ -32,69 +34,6 @@ def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
             return filename
 
     return None
-
-def __read_video_frames__(video_path):
-    # Get the dimensions of the first video stream.
-    result = subprocess.run([
-        "ffprobe",
-        "-v", "error",
-        "-select_streams", "v:0",
-        "-show_entries", "stream=width,height",
-        "-of", "json",
-        str(video_path),
-    ], capture_output=True, text=True, check=True)
-
-    stream = json.loads(result.stdout)["streams"][0]
-    width = stream["width"]
-    height = stream["height"]
-    frame_size = width * height * 3
-
-    command = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel", "error",
-        "-nostdin",
-        "-noautorotate",
-        "-i", str(video_path),
-        "-map", "0:v:0",
-        "-fps_mode", "passthrough",
-        "-c:v", "rawvideo",
-        "-pix_fmt", "rgb24",
-        "-f", "rawvideo",
-        "pipe:1",
-    ]
-
-    # Leave stderr inherited so errors are visible and cannot fill a pipe.
-    process = subprocess.Popen(command, stdout=subprocess.PIPE)
-
-    try:
-        while True:
-            # Pipe reads can be partial: collect exactly one frame.
-            data = bytearray()
-            while len(data) < frame_size:
-                chunk = process.stdout.read(frame_size - len(data))
-                if not chunk:
-                    break
-                data.extend(chunk)
-
-            if not data:
-                break
-
-            if len(data) != frame_size:
-                raise RuntimeError("FFmpeg returned an incomplete frame")
-
-            yield Image.frombytes("RGB", (width, height), bytes(data))
-
-        return_code = process.wait()
-
-        if return_code != 0:
-            raise subprocess.CalledProcessError(return_code, command)
-
-    finally:
-        process.stdout.close()
-        if process.poll() is None:
-            process.kill()
-        process.wait()
 
 def main():
     dataset_path = config["database_path"]
@@ -159,86 +98,91 @@ def main():
 
         print( f"candidate {global_index}, " f"from {filename}, local scene {local_index}")
 
-    all_matched_frames = []
+    __export_matches__(dataset_path, data, top_candidate_dict)
+    return 0
 
-    for file in os.listdir(directory):
-        filename = os.fsdecode(file)
 
+def __matched_frames__(dataset_path, data, top_candidate_dict):
+    """Yield (processed RGB frame, source FPS) for matches, keeping one batch in RAM.
+
+    Candidate scene ranges and reported match indexes are inclusive and relative
+    to the original video. Scenes crossing batches are searched in consecutive
+    pieces; fine_search currently evaluates each frame independently.
+    """
+    for filename in os.listdir(dataset_path):
         if filename not in top_candidate_dict:
             continue
 
         video_path = os.path.join(dataset_path, filename)
+        metadata = read_video_metadata(video_path)
         scene_index_list = data[filename][0]
-        frames = list(__read_video_frames__(video_path))
-        candidates = top_candidate_dict[filename]
+        candidates = sorted(
+            (int(index) for index in top_candidate_dict[filename]),
+            key=lambda index: scene_index_list[index][0],
+        )
+        video_matches = {index: [] for index in candidates}
 
-        video_matches = {}
+        with closing(read_video_frame_batches(
+            video_path, config["video_frame_ram_gb"], metadata
+        )) as batches:
+            for frame_start, frames in batches:
+                try:
+                    batch_stop = frame_start + len(frames) - 1
+                    for scene_idx in candidates:
+                        start, stop = map(int, scene_index_list[scene_idx])
+                        overlap_start = max(start, frame_start)
+                        overlap_stop = min(stop, batch_stop)
+                        if overlap_start > overlap_stop:
+                            continue
 
-        for scene_idx in candidates:
-            scene_idx = int(scene_idx)
-            start, stop = map(int, scene_index_list[scene_idx])
+                        local_start = overlap_start - frame_start
+                        local_stop = overlap_stop - frame_start
+                        local_matches = fine_search(frames[local_start:local_stop + 1])
+                        original_matches = [overlap_start + int(i) for i in local_matches]
+                        video_matches[scene_idx].extend(original_matches)
+                        for frame_idx in original_matches:
+                            yield frames[frame_idx - frame_start], metadata.fps
+                finally:
+                    frames.clear()
 
-            scene_frames = frames[start:stop + 1]
-            local_matches = fine_search(scene_frames)
-
-            original_matches = [
-                start + int(frame_idx)
-                for frame_idx in local_matches
-            ]
-
-            video_matches[scene_idx] = original_matches
-
+        for scene_idx, matches in video_matches.items():
+            start, stop = scene_index_list[scene_idx]
             print(
                 f"video {filename}, scene {scene_idx} "
-                f"(frames {start}–{stop}), "
-                f"matched original frames: {original_matches}"
+                f"(frames {start}–{stop}), matched original frames: {matches}"
             )
+        print(f"video matches for {filename}: {video_matches}")
 
-            all_matched_frames.extend(
-                    frames[frame_idx].convert("RGB")
-                    for frame_idx in original_matches
-                    )
 
-            print(f"video matches for {filename}: {video_matches}")
+def __export_matches__(dataset_path, data, top_candidate_dict):
+    """Stream matches into a debug MP4 using the first matching video's size/FPS."""
+    with closing(__matched_frames__(dataset_path, data, top_candidate_dict)) as matches:
+        first_match = next(matches, None)
+        if first_match is None:
+            print("No matched frames to export.")
+            return
 
-    if all_matched_frames:
-        # Use one resolution for the entire output video.
-        width, height = all_matched_frames[0].size
+        first_frame, fps = first_match
+        width, height = first_frame.size
         output_path = Path.cwd() / "debug_all_matches.mp4"
-
         command = [
-                "ffmpeg",
-                "-hide_banner",
-                "-loglevel", "error",
-                "-y",
-                "-f", "rawvideo",
-                "-pix_fmt", "rgb24",
-                "-video_size", f"{width}x{height}",
-                "-framerate", "30",
-                "-i", "pipe:0",
-                "-an",
-                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                "-c:v", "libx264",
-                "-preset", "fast",
-                "-crf", "18",
-                "-pix_fmt", "yuv420p",
-                str(output_path),
-                ]
-
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-video_size", f"{width}x{height}", "-framerate", str(fps),
+            "-i", "pipe:0", "-an",
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            "-pix_fmt", "yuv420p", str(output_path),
+        ]
         process = subprocess.Popen(command, stdin=subprocess.PIPE)
-
         try:
-            for frame in all_matched_frames:
+            for frame, _ in chain((first_match,), matches):
+                # Only the combined debug export needs a common resolution.
                 if frame.size != (width, height):
-                    frame = frame.resize(
-                            (width, height),
-                            Image.Resampling.LANCZOS,
-                            )
-
+                    frame = frame.resize((width, height), Image.Resampling.LANCZOS)
                 process.stdin.write(frame.tobytes())
 
             process.stdin.close()
-
             return_code = process.wait()
             if return_code != 0:
                 raise subprocess.CalledProcessError(return_code, command)
@@ -248,14 +192,7 @@ def main():
             if process.poll() is None:
                 process.kill()
             process.wait()
-
         print(f"Saved all matches to: {output_path}")
-    else:
-        print("No matched frames to export.")
-
-
-
-    return 0
 
 
 if __name__ == "__main__":

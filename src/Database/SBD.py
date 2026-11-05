@@ -11,15 +11,9 @@ def shot_boundary_detection(frames: list[Image.Image]) -> list[tuple[int, int]]:
         - list of tuples containing start and end frame of shots.
 
     """
-    shots = []
-    i = 0
-    while i < len(frames) - 30:
-        shots.append((i, i + 29))
-        i = i + 30
+    shots = [(start, min(start + 29, len(frames) - 1))
+             for start in range(0, len(frames), 30)]
 
-    if (len(frames) % 30) != 0:
-        shots.append((i, len(frames) - 1))
-
-    print(f"first shot = {shots[0]}, second shot = {shots[1]}, second to last shot = {shots[-2]}, last shot = {shots[-1]}")
+    print(f"Detected {len(shots)} shots")
     return shots
         

@@ -1,0 +1,181 @@
+"""Stream RGB video frames, resize large images and group them by a RAM budget."""
+
+from contextlib import closing
+from dataclasses import dataclass
+from fractions import Fraction
+import json
+import math
+import subprocess
+
+import cv2
+import numpy as np
+from PIL import Image
+
+
+@dataclass(frozen=True)
+class VideoMetadata:
+    """Original dimensions in pixels and frames per second of the first video stream."""
+
+    width: int
+    height: int
+    fps: float
+
+    @property
+    def frame_size_bytes(self):
+        """Return the original decoded RGB24 frame size in bytes."""
+        return self.width * self.height * 3
+
+    @property
+    def processed_size(self):
+        """Return 256x256 if either original dimension exceeds 256; otherwise keep size."""
+        if self.width > 256 or self.height > 256:
+            return (256, 256)
+        return (self.width, self.height)
+
+    @property
+    def processed_frame_size_bytes(self):
+        """Return the packed RGB size retained per frame after resizing."""
+        width, height = self.processed_size
+        return width * height * 3
+
+
+def _estimate_fps(video_path):
+    """Count decoded frames in the first second when stream FPS is unavailable."""
+    result = subprocess.run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-noautorotate", "-i", str(video_path), "-map", "0:v:0",
+        "-t", "1", "-an", "-sn", "-dn", "-fps_mode", "passthrough",
+        "-progress", "pipe:1", "-nostats", "-f", "null", "-",
+    ], capture_output=True, text=True, check=True)
+    counts = [
+        int(line.split("=", 1)[1])
+        for line in result.stdout.splitlines()
+        if line.startswith("frame=")
+    ]
+    if not counts or counts[-1] <= 0:
+        raise ValueError(f"Cannot estimate FPS: no frames decoded from {video_path}")
+    return float(counts[-1])
+
+
+def read_video_metadata(video_path):
+    """Probe original dimensions/FPS, estimating FPS by decoding one second if needed."""
+    result = subprocess.run([
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate",
+        "-of", "json", str(video_path),
+    ], capture_output=True, text=True, check=True)
+    streams = json.loads(result.stdout).get("streams", [])
+    if not streams:
+        raise ValueError(f"No video stream found in {video_path}")
+    stream = streams[0]
+    width, height = int(stream.get("width", 0)), int(stream.get("height", 0))
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Invalid video dimensions in {video_path}: {width}x{height}")
+
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        try:
+            fps = float(Fraction(str(stream.get(key))))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if math.isfinite(fps) and fps > 0:
+            break
+    else:
+        fps = _estimate_fps(video_path)
+    return VideoMetadata(width, height, fps)
+
+
+def frames_per_batch(metadata, ram_gb):
+    """Budget batches using processed RGB dimensions; require room for one frame.
+
+    This budgets packed RGB pixels, not total process memory. Leave extra RAM for
+    one original decoded frame, Pillow storage, Python objects, FFmpeg and modules.
+    """
+    if not math.isfinite(ram_gb) or ram_gb <= 0:
+        raise ValueError("Video frame RAM budget must be a positive, finite number of GB")
+    count = int(ram_gb * 1_000_000_000) // metadata.processed_frame_size_bytes
+    if count < 1:
+        width, height = metadata.processed_size
+        raise ValueError(
+            f"Video frame RAM budget is too small for one {width}x{height} "
+            f"RGB frame ({metadata.processed_frame_size_bytes} bytes)"
+        )
+    return count
+
+
+def read_video_frames(video_path, metadata=None):
+    """Yield every frame as an RGB PIL image, in decoder order.
+
+    Images wider or taller than 256 pixels are resized to exactly 256x256 using
+    OpenCV's bilinear INTER_LINEAR interpolation. Smaller images keep their size.
+    No FPS conversion is applied. Close the iterator if stopping early to release
+    the decoder process. Metadata may be supplied to avoid probing twice.
+    """
+    if metadata is None:
+        metadata = read_video_metadata(video_path)
+    frame_size = metadata.frame_size_bytes
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-noautorotate", "-i", str(video_path), "-map", "0:v:0",
+        "-fps_mode", "passthrough", "-c:v", "rawvideo", "-pix_fmt", "rgb24",
+        "-f", "rawvideo", "pipe:1",
+    ]
+    # Inherit stderr so diagnostics cannot fill a second pipe and deadlock decoding.
+    process = subprocess.Popen(command, stdout=subprocess.PIPE)
+    try:
+        while True:
+            data = bytearray()
+            while len(data) < frame_size:
+                chunk = process.stdout.read(frame_size - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            if not data:
+                break
+            if len(data) != frame_size:
+                raise RuntimeError("FFmpeg returned an incomplete frame")
+            if metadata.processed_size != (metadata.width, metadata.height):
+                pixels = np.frombuffer(data, dtype=np.uint8).reshape(
+                    metadata.height, metadata.width, 3
+                )
+                pixels = cv2.resize(
+                    pixels, metadata.processed_size, interpolation=cv2.INTER_LINEAR
+                )
+                frame = Image.fromarray(pixels)
+                del pixels
+            else:
+                frame = Image.frombytes("RGB", (metadata.width, metadata.height), bytes(data))
+            del data, chunk
+            yield frame
+            del frame
+
+        return_code = process.wait()
+        if return_code != 0:
+            raise subprocess.CalledProcessError(return_code, command)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.stdout.close()
+        process.wait()
+
+
+def read_video_frame_batches(video_path, ram_gb, metadata=None):
+    """Yield (zero-based start index, frames) for consecutive RAM-sized batches.
+
+    Batch size is fixed per video; the last batch may be shorter. Every frame is
+    included exactly once. Consume and release each list before requesting the next
+    batch (the mains clear it), rather than collecting the batches into a list.
+    """
+    if metadata is None:
+        metadata = read_video_metadata(video_path)
+    batch_size = frames_per_batch(metadata, ram_gb)
+    start = 0
+    frames = []
+    with closing(read_video_frames(video_path, metadata)) as reader:
+        for frame in reader:
+            frames.append(frame)
+            if len(frames) == batch_size:
+                yield start, frames
+                start += batch_size
+                frames = []
+        if frames:
+            yield start, frames
