@@ -3,13 +3,13 @@ import sys
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from config  import config
+from config import config
 import os
 import numpy as np
 from contextlib import closing
 from PIL import Image
 import json
-from SBD import shot_boundary_detection
+from SBD.SBD import shot_boundary_detection
 from scene_segmentation import scene_segmentation
 from embed_scene import embed_scene
 from Utils.read_video_frames import read_video_frame_batches
@@ -32,7 +32,7 @@ def __write_database__(database: dict):
 
 
 def __boundary_detection(frames: list[Image.Image]) -> list[tuple[int, int]]:
-    shot_index_list = shot_boundary_detection(frames)
+    shot_index_list = shot_boundary_detection(frames, config["SBD"]["method"])
     if config["do_semantic_scene_segmentation"]:
         scene_index_list = scene_segmentation(shot_index_list, frames)
         return scene_index_list
@@ -54,9 +54,7 @@ def main():
 
         scene_index_list = []
         scene_embeddings = []
-        with closing(read_video_frame_batches(
-            video_path, config["video_frame_ram_gb"]
-        )) as batches:
+        with closing(read_video_frame_batches( video_path, config["video_frame_ram_gb"])) as batches:
             for frame_start, frames in batches:
                 try:
                     boundaries = __boundary_detection(frames)
@@ -71,8 +69,6 @@ def main():
                     # Release this batch before the decoder builds the next one.
                     frames.clear()
         database[filename] = (scene_index_list, scene_embeddings)
-
-    print(f"database = {database}")
 
     __write_database__(database)
 

@@ -37,6 +37,29 @@ as before. Run the existing regression checks with:
 python3 -m unittest discover -s tests -v
 ```
 
+## SBD dataset evaluation
+
+Run `python3 src/Database/SBD/SBD_test.py` after installing the requirements.
+No CLI options are needed. Edit `DATASET_PATH`, `SBD_METHOD` and `RAM_GB` at the
+top of that file. Paths are relative to the project root unless absolute. By
+default, the evaluator uses `dataset/BBC` and the SBD method and RAM budget from
+`config.py`. The detector uses its configured settings without a threshold sweep.
+
+The dataset must contain `Videos/` and `SBDLabels/`. Label files contain BBC-style
+zero-based inclusive `start end` frame pairs, one shot per line. Videos match labels
+by filename stem, or by BBC numeric ID (`bbc_01.mp4` matches
+`01_From_Pole_to_Pole.txt`). The first shot is excluded; each later shot's start is
+a reference boundary, including starts following gaps in the labels.
+
+Evaluation imports the existing SBD module and uses the same shared decoder,
+resizing and RAM-sized batches as database processing. Forced batch starts are
+excluded from detected cuts. Since SBD restarts per batch, true cuts exactly at
+batch edges can be missed. Predictions and references are matched one-to-one
+within ±1 frame. Counts are summed across videos before calculating
+precision, recall and `F1 = 2 * P * R / (P + R)`; zero denominators yield zero.
+
+The script prints precision, recall and F1 at a fixed ±1-frame matching tolerance.
+Each video is decoded once and the existing SBD function runs once per batch.
 
 
 ## Getting started

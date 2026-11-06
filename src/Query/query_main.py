@@ -46,7 +46,6 @@ def main():
 
     data = __read_database__()
 
-    print(f"read {data}")
     stacked_embeddings = None
     ranges = []
 
@@ -55,7 +54,6 @@ def main():
         filename = os.fsdecode(file)
 
         video_embedding = data[filename][1]
-        print(f"video embedding for {filename} = {video_embedding}")
         video_embedding = np.asarray([np.array(x, dtype=np.float32) for x in video_embedding], dtype=np.float32)
 
         start = 0 if stacked_embeddings is None else len(stacked_embeddings)
@@ -72,14 +70,7 @@ def main():
         ranges.append((start, end, filename))
 
 
-    print(f"stacked embeddings = {stacked_embeddings}")
-    print(f"ranges = {ranges}")
-    print(f"index 5 is in video {__filename_from_index__(5, ranges)}")
-    print(f"index 12 is in video {__filename_from_index__(12, ranges)}")
-
     top_candidates = coarse_search(stacked_embeddings, text_embedding, config["num_candidates_coarse_search"])
-
-    print(f"top candidates: {top_candidates}")
 
     video_offsets = {filename: start for start, end, filename in ranges}
 

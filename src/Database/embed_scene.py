@@ -27,15 +27,13 @@ def embed_scene(boundaries: list[tuple[int, int]], frames: list[Image.Image]) ->
         bl_pixel = middle_frame.getpixel((left_col_middle_square, top_row_middle_square + 1))
         br_pixel = middle_frame.getpixel((left_col_middle_square + 1, top_row_middle_square + 1))
 
-        sum_g = tl_pixel[1] + tr_pixel[1] + bl_pixel[1] + br_pixel[1]
         sum_r = tl_pixel[0] + tr_pixel[0] + bl_pixel[0] + br_pixel[0]
+        sum_g = tl_pixel[1] + tr_pixel[1] + bl_pixel[1] + br_pixel[1]
+        sum_b = tl_pixel[2] + tr_pixel[2] + bl_pixel[2] + br_pixel[2]
 
-        print(f"sum_g = {sum_g}, sum_r = {sum_r}")
-
-        if sum_g * 0.8 > sum_r:
+        if sum_g * 0.8 > sum_r and sum_g * 0.8 > sum_b:
             scene_embeddings.append(np.array([np.random.uniform(0.5, 0.99)]))
         else:
             scene_embeddings.append(np.array([0]))
         
-    print(f"scene embeddings = {scene_embeddings}")
     return scene_embeddings
