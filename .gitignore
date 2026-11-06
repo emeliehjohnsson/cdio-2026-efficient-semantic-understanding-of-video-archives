@@ -1,9 +1,10 @@
 *.png
 .env
+.config
 .venv
 DB
 __pycache__
 .DS_Store
 *.mp4
 BBC
-my_config.py
+config.py
