@@ -24,10 +24,11 @@ def fine_search(video_frames: list[Image.Image]) -> list[int]:
 
     center = frames[:, y:y+2, x:x+2, :]
 
-    sum_g = center[..., 1].sum(axis=(1, 2))
     sum_r = center[..., 0].sum(axis=(1, 2))
+    sum_g = center[..., 1].sum(axis=(1, 2))
+    sum_b = center[..., 2].sum(axis=(1, 2))
 
-    mask = sum_g * 0.8 > sum_r
+    mask = (sum_g * 0.8 > sum_r) & (sum_g * 0.8 > sum_b)
     matches = np.flatnonzero(mask).tolist()
 
     return matches
