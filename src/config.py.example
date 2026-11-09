@@ -28,11 +28,15 @@ config =  \
     #SBD related settings
     "SBD":
         {
-            "method": "pyscene", #Valid choices: naive, pyscenedetect
+            "method": "naive", #Valid choices: placeholder, naive, pyscenedetect
             "pyscene":
             {
                 "threshold": 27,
                 "min_scene_len": 25
+            },
+            "naive":
+            {
+                "interval": 30 
             }
         }
 }

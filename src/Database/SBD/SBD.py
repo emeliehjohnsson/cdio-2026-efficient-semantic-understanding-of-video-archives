@@ -17,10 +17,11 @@ import numpy as np
     def SBD(self, frames: list[Image.Image]) -> list[tuple[int, int]]:
         pass
 
-    but this is just makes it more confusing for this simple use case.
+    but this is just makes it more confusing for this simple use case, this might be added
+    if a NN SBD is added, see embed_query for inspiration.
 """
 
-def __naive_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
+def __placeholder_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
     """
     Performs shot boundary detection in an ordered list of input frames, ie. splits into physical cuts / transitions,
     this is done by just setting every 30 frames to one shot.
@@ -36,6 +37,26 @@ def __naive_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
              for start in range(0, len(frames), 30)]
 
     return shots
+
+def __naive_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
+    """
+    Performs shot boundary detection in an ordered list of input frames, ie. splits into physical cuts / transitions,
+    this is done by just setting every config["SBD"]["naive"]["interval"]s to a separate shot.
+
+    Input:
+        - frames, ordered list of frames.
+
+    Output: 
+        - list of tuples containing start and end frame of shots.
+
+    """
+    samplerate = config["SBD"]["naive"]["interval"]
+    fps = (config["dataset_fps"])
+    offset = samplerate * fps
+    shots = [(start, min(start + offset, len(frames) - 1)) for start in range(0, len(frames), offset)]
+
+    return shots
+
 
 def __pyscene_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
     """
@@ -82,9 +103,10 @@ def __pyscene_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
 
     return ret
 
+
 def shot_boundary_detection(frames: list[Image.Image], method: str) -> list[tuple[int, int]]:
-    if method == "naive":
-        return __naive_SBD(frames)
+    if method == "placeholder":
+        return __placeholder_SBD(frames)
     elif method == "pyscene":
         return __pyscene_SBD(frames)
     else:
