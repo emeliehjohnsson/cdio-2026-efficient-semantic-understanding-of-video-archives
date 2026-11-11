@@ -83,7 +83,7 @@ def __pyscene_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
     return ret
 
 def shot_boundary_detection(frames: list[Image.Image], method: str) -> list[tuple[int, int]]:
-    if method == "naive":
+    if method == "placeholder":
         return __naive_SBD(frames)
     elif method == "pyscene":
         return __pyscene_SBD(frames)    

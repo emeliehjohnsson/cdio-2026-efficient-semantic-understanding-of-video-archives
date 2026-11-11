@@ -28,7 +28,7 @@ config =  \
     #SBD related settings
     "SBD":
         {
-            "method": "pyscene", #Valid choices: naive, pyscenedetect
+            "method": "pyscene", #Valid choices: placeholder, pyscenedetect
             "pyscene":
             {
                 "threshold": 27,
@@ -37,7 +37,7 @@ config =  \
         },
     "scene_embedding":
         {
-            "method": "clip4clip", #Valid choices: naive, clip4clip
+            "method": "clip4clip", #Valid choices: placeholder, clip4clip
             "clip4clip":
             {
                 "pretrained_model_name": "PE-Core-T16-384",
