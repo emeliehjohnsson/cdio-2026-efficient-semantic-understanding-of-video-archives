@@ -39,7 +39,7 @@ def main():
     dataset_path = config["database_path"]
     directory = os.fsencode(dataset_path)
 
-    query = input(f"{config["query_message"]}: ")
+    query = input(f"{config['query_message']}: ")
     print(f"your query: {query}")
     textencoder = text_embed_init()
 
