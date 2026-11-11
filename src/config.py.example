@@ -20,7 +20,7 @@ config =  \
     # Leave extra RAM for decoding an original frame, Pillow/Python and modules.
     "video_frame_ram_gb": 4.0,
     "query_message": "what would you like to search for today?\n",
-    "num_candidates_coarse_search": 10,
+    "num_candidates_coarse_search": 5,
     "seed": 67,
     "debug": True,
     "do_semantic_scene_segmentation": False,
@@ -33,6 +33,15 @@ config =  \
             {
                 "threshold": 27,
                 "min_scene_len": 25
+            }
+        },
+    "scene_embedding":
+        {
+            "method": "clip4clip", #Valid choices: naive, clip4clip
+            "clip4clip":
+            {
+                "pretrained_model_name": "PE-Core-T16-384",
+                "pretrained_vision_weights": "/path/to/pretrained/weights"
             }
         }
 }

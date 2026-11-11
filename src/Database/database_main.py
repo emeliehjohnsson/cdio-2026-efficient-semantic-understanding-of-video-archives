@@ -11,7 +11,7 @@ from PIL import Image
 import json
 from SBD.SBD import shot_boundary_detection
 from scene_segmentation import scene_segmentation
-from embed_scene import embed_scene
+from embed_scene import embed_scene_init, VideoEncoder
 from Utils.read_video_frames import read_video_frame_batches
 
 def __init_database_element__():
@@ -46,6 +46,8 @@ def main():
 
     database = {}
 
+    model = embed_scene_init()
+
     for file in os.listdir(directory):
         filename = os.fsdecode(file)
         database[filename] = __init_database_element__()
@@ -58,7 +60,7 @@ def main():
             for frame_start, frames in batches:
                 try:
                     boundaries = __boundary_detection(frames)
-                    embeddings = embed_scene(boundaries, frames)
+                    embeddings = model.encode_video(boundaries, frames)
                     # Modules use batch-local indexes; the database stores original indexes.
                     scene_index_list.extend(
                         (frame_start + start, frame_start + stop)

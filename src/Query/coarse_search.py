@@ -16,4 +16,4 @@ def coarse_search(video_embedding: np.ndarray[np.ndarray[np.float32]], text_embe
     cosine_sim = video_embedding @ text_embedding.transpose()
     ind = np.argpartition(cosine_sim, -num_candidates)[-num_candidates:]
     top_candidates = ind[np.argsort(cosine_sim[ind])][::-1]
-    return top_candidates
+    return top_candidates, cosine_sim[top_candidates]
