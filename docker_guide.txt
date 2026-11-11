@@ -1,0 +1,25 @@
+This guide assumes that you have installed these extensions for vscode on your local computer:
+
+Kör på din lokala dator
+code --install-extension ms-python.python
+code --install-extension ms-python.vscode-pylance
+
+code --install-extension ms-vscode-remote.remote-ssh
+code --install-extension ms-vscode-remote.remote-containers # "Dev Containers"
+code --install-extension ms-azuretools.vscode-docker
+
+1. Open the remote explorer in vscode and connect to nikola.
+2. go to your cdio directory ie. cdio-<name>.
+3. make sure you have git pulled, otherwise the devcontainer.json, Dockerfile,
+   and the requirements file might not be up to date
+4. make sure the command: docker ps, prints something that is not an error.
+5. in the command palette (open by clicking the search bar thing at the top and type >, this is now
+the command palette mode), run Dev containers: Reopen in Container, this will take a few minutes to build.
+6. the docker container is now running.
+
+When a docker container is already built and running and there are no changes to requirements, Dockerfile or devcontainer.json
+there will be no need to build and the container can be opened by:
+1. in command palette run Dev containers: Reopen in container
+
+The docker has its own config.py.example named config_nikola.py.example it does not contain placeholders but just
+matches the paths to the ones set in the devcontainer.json, so just copy paste this as config.py and run as usual. 

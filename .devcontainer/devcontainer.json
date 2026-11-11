@@ -11,7 +11,8 @@
 	"workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/app,type=bind",
 	"workspaceFolder": "/workspaces/app",
 	"mounts": [
-  	"source=${localEnv:HOME}/data/cdio2026,target=/datasets,type=bind,readonly"
+  	"source=${localEnv:HOME}/data/cdio2026,target=/datasets,type=bind,readonly",
+  	"source=${localEnv:HOME}/data/cdio2026/scene_embedding_DB,target=/scene_embedding_DB,type=bind"
 	],
 	"customizations": {
 		"vscode": {

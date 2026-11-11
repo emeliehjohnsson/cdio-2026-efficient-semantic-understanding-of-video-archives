@@ -48,7 +48,11 @@ def main():
 
     model = embed_scene_init()
 
-    for file in os.listdir(directory):
+    dataset_dir = [os.listdir(directory)[0]]
+    if not config["debug"]:
+        dataset_dir = os.listdir(directory)
+        
+    for file in dataset_dir:
         filename = os.fsdecode(file)
         database[filename] = __init_database_element__()
 

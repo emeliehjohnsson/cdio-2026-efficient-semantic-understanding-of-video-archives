@@ -11,11 +11,14 @@ from text_embed import text_embed_init, TextEncoder
 from coarse_search import coarse_search
 from bisect import bisect_right
 from fine_search import fine_search
+import math
+import tempfile
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
 from Utils.read_video_frames import read_video_frame_batches, read_video_metadata
+
 
 def __read_database__():
     database_path = config["json_database_path"]
@@ -24,6 +27,7 @@ def __read_database__():
         data = json.load(fp)
 
     return data
+
 
 def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
     i = bisect_right(ranges, (index, float("inf"), "")) - 1
@@ -34,6 +38,7 @@ def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
             return filename
 
     return None
+
 
 def main():
     dataset_path = config["database_path"]
@@ -50,13 +55,18 @@ def main():
     stacked_embeddings = None
     ranges = []
 
+    data_dir = [os.listdir(directory)[0]]
+    if not config["debug"]:
+        data_dir = os.listdir(directory)
 
-    for file in os.listdir(directory):
+    for file in data_dir:
 
         filename = os.fsdecode(file)
 
         video_embedding = data[filename][1]
-        video_embedding = np.asarray([np.array(x, dtype=np.float32) for x in video_embedding], dtype=np.float32)
+        video_embedding = np.asarray(
+            [np.array(x, dtype=np.float32) for x in video_embedding], dtype=np.float32
+        )
 
         start = 0 if stacked_embeddings is None else len(stacked_embeddings)
 
@@ -65,11 +75,14 @@ def main():
         if stacked_embeddings is None:
             stacked_embeddings = video_embedding
         else:
-            stacked_embeddings = np.concatenate((stacked_embeddings, video_embedding), axis=0)
+            stacked_embeddings = np.concatenate(
+                (stacked_embeddings, video_embedding), axis=0
+            )
         ranges.append((start, end, filename))
 
-
-    top_candidates, top_scores = coarse_search(stacked_embeddings, text_embedding, config["num_candidates_coarse_search"])
+    top_candidates, top_scores = coarse_search(
+        stacked_embeddings, text_embedding, config["num_candidates_coarse_search"]
+    )
 
     if len(top_candidates) != len(top_scores):
         raise ValueError("Each candidate must have a corresponding similarity score")
@@ -91,65 +104,174 @@ def main():
     ranked_matches.sort(key=lambda match: match[2], reverse=True)
 
     for filename, scene_idx, score in ranked_matches:
-        print(f"candidate from {filename}, scene {scene_idx}, " f"similarity {score:.4f}")
+        print(
+            f"candidate from {filename}, scene {scene_idx}, " f"similarity {score:.4f}"
+        )
 
     __export_matches__(dataset_path, data, ranked_matches)
 
     return 0
 
 
-def __matched_frames__( dataset_path, data, ranked_matches, use_fine_search=False):
-    """Yield (frame, source FPS, similarity) in descending similarity order.
+def __matched_frames__(dataset_path, data, ranked_matches, use_fine_search=False):
+    """Yield (PIL frame, FPS, score), seeking directly to each scene.
 
-    Scene frame bounds are inclusive.
+    Assumes constant FPS and zero-based, inclusive scene boundaries.
+    Normal export streams individual frames.
+    Fine search uses RAM-bounded batches.
     """
     metadata_cache = {}
 
     for filename, scene_idx, score in ranked_matches:
-        video_path = os.path.join(dataset_path, filename)
+        video_path = str(Path(dataset_path) / filename)
 
         if filename not in metadata_cache:
-            metadata_cache[filename] = read_video_metadata(video_path)
+            fps = float(read_video_metadata(video_path).fps)
+            if not math.isfinite(fps) or fps <= 0:
+                raise ValueError(f"Invalid FPS for {filename}: {fps}")
 
-        metadata = metadata_cache[filename]
+            result = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height",
+                    "-of",
+                    "json",
+                    video_path,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            stream = json.loads(result.stdout)["streams"][0]
+            width = int(stream["width"])
+            height = int(stream["height"])
+            metadata_cache[filename] = fps, width, height
+
+        fps, width, height = metadata_cache[filename]
         start, stop = map(int, data[filename][0][scene_idx])
 
-        with closing(read_video_frame_batches( video_path, config["video_frame_ram_gb"], metadata)) as batches:
-            for frame_start, frames in batches:
-                try:
-                    batch_stop = frame_start + len(frames) - 1
+        if start < 0 or stop < start:
+            raise ValueError(f"Invalid scene bounds for {filename}: {start}, {stop}")
 
-                    overlap_start = max(start, frame_start)
-                    overlap_stop = min(stop, batch_stop)
+        frame_count = stop - start + 1
+        frame_bytes = width * height * 3
 
-                    if overlap_start <= overlap_stop:
-                        local_start = overlap_start - frame_start
-                        local_stop = overlap_stop - frame_start
+        # Stream single frames unless fine_search needs a batch.
+        batch_size = 1
+        if use_fine_search:
+            ram_bytes = float(config["video_frame_ram_gb"]) * 1024**3
+            if not math.isfinite(ram_bytes) or ram_bytes <= 0:
+                raise ValueError("video_frame_ram_gb must be positive")
 
-                        if use_fine_search:
-                            local_matches = fine_search(
-                                frames[local_start:local_stop + 1]
-                            )
-                            frame_indexes = (
-                                local_start + int(index)
-                                for index in local_matches
-                            )
-                        else:
-                            frame_indexes = range(
-                                local_start, local_stop + 1
-                            )
+            # Conservative allowance for PIL storage and temporary copies.
+            # This is an estimate, not a hard process-wide RAM limit.
+            batch_size = max(
+                1,
+                min(frame_count, int(ram_bytes // (frame_bytes * 4))),
+            )
 
-                        for index in frame_indexes:
-                            yield frames[index], metadata.fps, score
-                finally:
-                    frames.clear()
+        command = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-ss",
+            f"{start / fps:.12f}",
+            "-noautorotate",
+            "-i",
+            video_path,
+            "-map",
+            "0:v:0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-frames:v",
+            str(frame_count),
+            "-vsync",
+            "0",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]
 
-                if batch_stop >= stop:
-                    break
+        # Store stderr separately so a full stderr pipe cannot block decoding.
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+            )
+
+            try:
+                frames_read = 0
+
+                while frames_read < frame_count:
+                    frames = []
+
+                    try:
+                        wanted = min(batch_size, frame_count - frames_read)
+
+                        for _ in range(wanted):
+                            raw = process.stdout.read(frame_bytes)
+
+                            if len(raw) != frame_bytes:
+                                return_code = process.wait()
+                                errors.seek(0)
+                                detail = errors.read().decode(errors="replace")
+                                raise RuntimeError(
+                                    f"Decoding {filename} stopped after "
+                                    f"{frames_read}/{frame_count} frames "
+                                    f"(exit {return_code}).\n{detail}"
+                                )
+
+                            frames.append(Image.frombytes("RGB", (width, height), raw))
+                            del raw
+                            frames_read += 1
+
+                        indexes = (
+                            fine_search(frames)
+                            if use_fine_search
+                            else range(len(frames))
+                        )
+
+                        for index in indexes:
+                            index = int(index)
+                            if not 0 <= index < len(frames):
+                                raise IndexError(
+                                    "fine_search returned an invalid "
+                                    f"frame index: {index}"
+                                )
+                            yield frames[index], fps, score
+
+                    finally:
+                        frames.clear()
+
+                return_code = process.wait()
+                if return_code:
+                    errors.seek(0)
+                    raise RuntimeError(
+                        f"FFmpeg decoding failed for {filename}:\n"
+                        + errors.read().decode(errors="replace")
+                    )
+
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.stdout.close()
+                process.wait()
 
 
 def __export_matches__(dataset_path, data, ranked_matches):
-    """Export scenes in similarity order, with similarity labels."""
+    """Stream ranked scenes into one MP4 without buffering whole videos."""
     with closing(__matched_frames__(dataset_path, data, ranked_matches)) as matches:
         first_match = next(matches, None)
         if first_match is None:
@@ -161,51 +283,98 @@ def __export_matches__(dataset_path, data, ranked_matches):
         output_path = Path.cwd() / "debug_all_matches.mp4"
 
         command = [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "rawvideo", "-pix_fmt", "rgb24",
-            "-video_size", f"{width}x{height}",
-            "-framerate", str(fps),
-            "-i", "pipe:0", "-an",
-            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
-            "-pix_fmt", "yuv420p", str(output_path),
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-video_size",
+            f"{width}x{height}",
+            "-framerate",
+            str(fps),
+            "-i",
+            "pipe:0",
+            "-an",
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            str(output_path),
         ]
 
         process = subprocess.Popen(command, stdin=subprocess.PIPE)
+        previous_label = None
+        label_image = None
+        frame_count = 0
 
         try:
-            for frame, _, score in chain((first_match,), matches):
-                if frame.size != (width, height):
-                    frame = frame.resize(
-                        (width, height), Image.Resampling.BILINEAR
+            for frame, source_fps, score in chain((first_match,), matches):
+                # One output frame rate: reject mismatches rather than
+                # silently changing playback speed.
+                if not math.isclose(source_fps, fps, rel_tol=0, abs_tol=1e-6):
+                    raise ValueError(
+                        f"Mixed frame rates: {fps} and {source_fps}. "
+                        "Output needs explicit frame-rate conversion."
                     )
 
-                # Convert to a separate image before drawing the label.
-                frame = frame.convert("RGB")
-                draw = ImageDraw.Draw(frame)
+                if frame.size != (width, height):
+                    frame = frame.resize((width, height), Image.Resampling.BILINEAR)
 
+                if frame.mode != "RGB":
+                    frame = frame.convert("RGB")
+
+                # Render the label once per score, rather than every frame.
                 label = f"Similarity: {score:.4f}"
-                text_position = (12, 12)
-                left, top, right, bottom = draw.textbbox(text_position, label)
+                if label != previous_label:
+                    probe = ImageDraw.Draw(frame)
+                    left, top, right, bottom = probe.textbbox((0, 0), label)
 
-                draw.rectangle((left - 5, top - 5, right + 5, bottom + 5), fill="black",)
-                draw.text(text_position, label, fill="white")
+                    label_image = Image.new(
+                        "RGB",
+                        (right - left + 10, bottom - top + 10),
+                        "black",
+                    )
+                    ImageDraw.Draw(label_image).text(
+                        (5 - left, 5 - top),
+                        label,
+                        fill="white",
+                    )
+                    previous_label = label
 
+                frame.paste(label_image, (7, 7))
                 process.stdin.write(frame.tobytes())
+                frame_count += 1
 
             process.stdin.close()
             return_code = process.wait()
 
-            if return_code != 0:
+            if return_code:
                 raise subprocess.CalledProcessError(return_code, command)
+
         finally:
-            if not process.stdin.closed:
-                process.stdin.close()
+            # Kill before closing the pipe on failure, avoiding a blocked
+            # flush if the encoder is no longer consuming input.
             if process.poll() is None:
                 process.kill()
-            process.wait()
+            try:
+                if not process.stdin.closed:
+                    process.stdin.close()
+            finally:
+                process.wait()
 
-        print(f"Saved all matches to: {output_path}")
+        print(f"Saved {frame_count} frames to: {output_path}")
+
 
 if __name__ == "__main__":
     main()

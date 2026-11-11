@@ -6,6 +6,7 @@ from pathlib import Path
 from abc import ABC, abstractmethod
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
+
 from config import config
 
 sys.path.append(str(config["model_dir"]))
