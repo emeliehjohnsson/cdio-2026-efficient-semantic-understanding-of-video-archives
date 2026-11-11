@@ -1,39 +1,114 @@
 from PIL import Image
 import numpy as np
+import torch
+import sys
+from pathlib import Path
+from abc import ABC, abstractmethod
 
-def embed_scene(boundaries: list[tuple[int, int]], frames: list[Image.Image]) -> list[np.ndarray]:
-    """
-    Calculates scene embeddings form ordered list of frames with detected boundaries.
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from config import config
 
-    Input: 
-        - boundaries, list of tuples containing start and end frame indexes for boundaries (shot or scene boundaries).
-        - frames, ordered list of frames.
+sys.path.append(str(config["model_dir"]))
 
-    Output:
-        - list of scene embeddings, each embedding is an ndarray of length embedding_length of floats.
-    """
-    scene_embeddings = []
-    for scene_boundary in boundaries:
-        middle_index = int((scene_boundary[1] + scene_boundary[0]) / 2)
-        middle_frame = frames[middle_index]
-        width, height = middle_frame.size
+import core.vision_encoder.pe as pe
+import core.vision_encoder.transforms as transforms
 
-        left_col_middle_square = int(width / 2)
-        top_row_middle_square = int(height / 2)
+class VideoEncoder(ABC):
+    @property
+    @abstractmethod
+    def embedding_length(self):
+        pass
 
-        tl_pixel = middle_frame.getpixel((left_col_middle_square, top_row_middle_square))
-        tr_pixel = middle_frame.getpixel((left_col_middle_square + 1, top_row_middle_square))
+    @abstractmethod
+    def encode_video(self, boundaries: list[tuple[int, int]], video: list[Image.Image]) -> list[np.ndarray]:
+        pass
 
-        bl_pixel = middle_frame.getpixel((left_col_middle_square, top_row_middle_square + 1))
-        br_pixel = middle_frame.getpixel((left_col_middle_square + 1, top_row_middle_square + 1))
+class Clip4ClipVideoEncoder(VideoEncoder):
+    def __init__(self, model_name="PE-Core-T16-384", checkpoint_path=config["scene_embedding"]["clip4clip"]["pretrained_vision_weights"], device=None):
+        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.model = pe.CLIP.from_config(model_name, pretrained=True, checkpoint_path=str(checkpoint_path)).to(self.device)
+        self.model.eval()
+        self.preprocess = transforms.get_image_transform(self.model.image_size)
+        self._embedding_length = self.model.visual.output_dim
 
-        sum_r = tl_pixel[0] + tr_pixel[0] + bl_pixel[0] + br_pixel[0]
-        sum_g = tl_pixel[1] + tr_pixel[1] + bl_pixel[1] + br_pixel[1]
-        sum_b = tl_pixel[2] + tr_pixel[2] + bl_pixel[2] + br_pixel[2]
+    @property
+    def embedding_length(self):
+        return self._embedding_length
 
-        if sum_g * 0.8 > sum_r and sum_g * 0.8 > sum_b:
-            scene_embeddings.append(np.array([np.random.uniform(0.5, 0.99)]))
-        else:
-            scene_embeddings.append(np.array([0]))
-        
-    return scene_embeddings
+    def encode_video(self, boundaries: list[tuple[int, int]], video: list[Image.Image],) -> list[np.ndarray]:
+        fps = float(config["dataset_fps"])
+        assert(fps > 0)
+
+        embeddings = []
+
+        # no grad
+        with torch.inference_mode():
+            for start, stop in boundaries:
+                #sample at 1 fps
+                indices = np.unique(np.floor(np.arange(start, stop, fps)).astype(np.int64))
+
+                # One batch and GPU transfer per boundary.
+                batch = torch.stack([self.preprocess(video[int(i)]) for i in indices ]).to(self.device)
+
+                frame_features = self.model.encode_image(
+                    batch, normalize=True
+                ).float()
+
+                # CLIP4Clip-style pooling: normalize frames, average,
+                # then normalize the resulting segment embedding.
+                pooled = torch.nn.functional.normalize(frame_features.mean(dim=0), dim=0)
+
+                embeddings.append(pooled.cpu().numpy())
+
+        return embeddings
+
+class PlaceHolderVideoEncoder(VideoEncoder):
+    @property
+    def embedding_length(self):
+        return 1
+
+    def encode_video(self, boundaries: list[tuple[int, int]], video: list[Image.Image]) -> list[np.ndarray]:
+        """
+        Calculates scene embeddings form ordered list of frames with detected boundaries.
+
+        Input: 
+            - boundaries, list of tuples containing start and end frame indexes for boundaries (shot or scene boundaries).
+            - frames, ordered list of frames.
+
+        Output:
+            - list of scene embeddings, each embedding is an ndarray of length embedding_length of floats.
+        """
+        scene_embeddings = []
+        for scene_boundary in boundaries:
+            middle_index = int((scene_boundary[1] + scene_boundary[0]) / 2)
+            middle_frame = video[middle_index]
+            width, height = middle_frame.size
+
+            left_col_middle_square = int(width / 2)
+            top_row_middle_square = int(height / 2)
+
+            tl_pixel = middle_frame.getpixel((left_col_middle_square, top_row_middle_square))
+            tr_pixel = middle_frame.getpixel((left_col_middle_square + 1, top_row_middle_square))
+
+            bl_pixel = middle_frame.getpixel((left_col_middle_square, top_row_middle_square + 1))
+            br_pixel = middle_frame.getpixel((left_col_middle_square + 1, top_row_middle_square + 1))
+
+            sum_r = tl_pixel[0] + tr_pixel[0] + bl_pixel[0] + br_pixel[0]
+            sum_g = tl_pixel[1] + tr_pixel[1] + bl_pixel[1] + br_pixel[1]
+            sum_b = tl_pixel[2] + tr_pixel[2] + bl_pixel[2] + br_pixel[2]
+
+            if sum_g * 0.8 > sum_r and sum_g * 0.8 > sum_b:
+                scene_embeddings.append(np.array([np.random.uniform(0.5, 0.99)]))
+            else:
+                scene_embeddings.append(np.array([0]))
+
+        return scene_embeddings
+
+
+def embed_scene_init() -> VideoEncoder:
+    if config["scene_embedding"]["method"] == "clip4clip":
+        model = Clip4ClipVideoEncoder(config["scene_embedding"]["clip4clip"]["pretrained_model_name"])
+        return model
+    else:
+        model = PlaceHolderVideoEncoder() 
+        return model

@@ -6,8 +6,8 @@ import numpy as np
 import subprocess
 from itertools import chain
 from contextlib import closing
-from PIL import Image
-from text_embed import text_embed
+from PIL import Image, ImageDraw
+from text_embed import text_embed_init, TextEncoder
 from coarse_search import coarse_search
 from bisect import bisect_right
 from fine_search import fine_search
@@ -41,13 +41,15 @@ def main():
 
     query = input(f"{config["query_message"]}: ")
     print(f"your query: {query}")
-    text_embedding = text_embed(query)
-    print(f"text embedding = {text_embedding}")
+    textencoder = text_embed_init()
+
+    text_embedding = textencoder.encode_query(query)
 
     data = __read_database__()
 
     stacked_embeddings = None
     ranges = []
+
 
     for file in os.listdir(directory):
 
@@ -63,118 +65,137 @@ def main():
         if stacked_embeddings is None:
             stacked_embeddings = video_embedding
         else:
-            stacked_embeddings = np.concatenate(
-                (stacked_embeddings, video_embedding),
-                axis=0
-            )
+            stacked_embeddings = np.concatenate((stacked_embeddings, video_embedding), axis=0)
         ranges.append((start, end, filename))
 
 
-    top_candidates = coarse_search(stacked_embeddings, text_embedding, config["num_candidates_coarse_search"])
+    top_candidates, top_scores = coarse_search(stacked_embeddings, text_embedding, config["num_candidates_coarse_search"])
+
+    if len(top_candidates) != len(top_scores):
+        raise ValueError("Each candidate must have a corresponding similarity score")
 
     video_offsets = {filename: start for start, end, filename in ranges}
 
-    top_candidate_dict = {}
+    ranked_matches = []
 
-    for candidate in top_candidates:
+    for candidate, score in zip(top_candidates, top_scores):
         global_index = int(candidate)
         filename = __filename_from_index__(global_index, ranges)
 
         if filename is None:
             raise IndexError(f"Candidate index {global_index} is outside ranges")
 
-        local_index = global_index - video_offsets[filename]
+        scene_idx = global_index - video_offsets[filename]
+        ranked_matches.append((filename, scene_idx, float(score)))
 
-        top_candidate_dict.setdefault(filename, []).append(local_index)
+    ranked_matches.sort(key=lambda match: match[2], reverse=True)
 
-        print( f"candidate {global_index}, " f"from {filename}, local scene {local_index}")
+    for filename, scene_idx, score in ranked_matches:
+        print(f"candidate from {filename}, scene {scene_idx}, " f"similarity {score:.4f}")
 
-    __export_matches__(dataset_path, data, top_candidate_dict)
+    __export_matches__(dataset_path, data, ranked_matches)
+
     return 0
 
 
-def __matched_frames__(dataset_path, data, top_candidate_dict):
-    """Yield (processed RGB frame, source FPS) for matches, keeping one batch in RAM.
+def __matched_frames__( dataset_path, data, ranked_matches, use_fine_search=False):
+    """Yield (frame, source FPS, similarity) in descending similarity order.
 
-    Candidate scene ranges and reported match indexes are inclusive and relative
-    to the original video. Scenes crossing batches are searched in consecutive
-    pieces; fine_search currently evaluates each frame independently.
+    Scene frame bounds are inclusive.
     """
-    for filename in os.listdir(dataset_path):
-        if filename not in top_candidate_dict:
-            continue
+    metadata_cache = {}
 
+    for filename, scene_idx, score in ranked_matches:
         video_path = os.path.join(dataset_path, filename)
-        metadata = read_video_metadata(video_path)
-        scene_index_list = data[filename][0]
-        candidates = sorted(
-            (int(index) for index in top_candidate_dict[filename]),
-            key=lambda index: scene_index_list[index][0],
-        )
-        video_matches = {index: [] for index in candidates}
 
-        with closing(read_video_frame_batches(
-            video_path, config["video_frame_ram_gb"], metadata
-        )) as batches:
+        if filename not in metadata_cache:
+            metadata_cache[filename] = read_video_metadata(video_path)
+
+        metadata = metadata_cache[filename]
+        start, stop = map(int, data[filename][0][scene_idx])
+
+        with closing(read_video_frame_batches( video_path, config["video_frame_ram_gb"], metadata)) as batches:
             for frame_start, frames in batches:
                 try:
                     batch_stop = frame_start + len(frames) - 1
-                    for scene_idx in candidates:
-                        start, stop = map(int, scene_index_list[scene_idx])
-                        overlap_start = max(start, frame_start)
-                        overlap_stop = min(stop, batch_stop)
-                        if overlap_start > overlap_stop:
-                            continue
 
+                    overlap_start = max(start, frame_start)
+                    overlap_stop = min(stop, batch_stop)
+
+                    if overlap_start <= overlap_stop:
                         local_start = overlap_start - frame_start
                         local_stop = overlap_stop - frame_start
-                        local_matches = fine_search(frames[local_start:local_stop + 1])
-                        original_matches = [overlap_start + int(i) for i in local_matches]
-                        video_matches[scene_idx].extend(original_matches)
-                        for frame_idx in original_matches:
-                            yield frames[frame_idx - frame_start], metadata.fps
+
+                        if use_fine_search:
+                            local_matches = fine_search(
+                                frames[local_start:local_stop + 1]
+                            )
+                            frame_indexes = (
+                                local_start + int(index)
+                                for index in local_matches
+                            )
+                        else:
+                            frame_indexes = range(
+                                local_start, local_stop + 1
+                            )
+
+                        for index in frame_indexes:
+                            yield frames[index], metadata.fps, score
                 finally:
                     frames.clear()
 
-        for scene_idx, matches in video_matches.items():
-            start, stop = scene_index_list[scene_idx]
-            print(
-                f"video {filename}, scene {scene_idx} "
-                f"(frames {start}–{stop}), matched original frames: {matches}"
-            )
-        print(f"video matches for {filename}: {video_matches}")
+                if batch_stop >= stop:
+                    break
 
 
-def __export_matches__(dataset_path, data, top_candidate_dict):
-    """Stream matches into a debug MP4 using the first matching video's size/FPS."""
-    with closing(__matched_frames__(dataset_path, data, top_candidate_dict)) as matches:
+def __export_matches__(dataset_path, data, ranked_matches):
+    """Export scenes in similarity order, with similarity labels."""
+    with closing(__matched_frames__(dataset_path, data, ranked_matches)) as matches:
         first_match = next(matches, None)
         if first_match is None:
             print("No matched frames to export.")
             return
 
-        first_frame, fps = first_match
+        first_frame, fps, _ = first_match
         width, height = first_frame.size
         output_path = Path.cwd() / "debug_all_matches.mp4"
+
         command = [
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24",
-            "-video_size", f"{width}x{height}", "-framerate", str(fps),
+            "-video_size", f"{width}x{height}",
+            "-framerate", str(fps),
             "-i", "pipe:0", "-an",
             "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
             "-pix_fmt", "yuv420p", str(output_path),
         ]
+
         process = subprocess.Popen(command, stdin=subprocess.PIPE)
+
         try:
-            for frame, _ in chain((first_match,), matches):
-                # Only the combined debug export needs a common resolution.
+            for frame, _, score in chain((first_match,), matches):
                 if frame.size != (width, height):
-                    frame = frame.resize((width, height), Image.Resampling.LANCZOS)
+                    frame = frame.resize(
+                        (width, height), Image.Resampling.BILINEAR
+                    )
+
+                # Convert to a separate image before drawing the label.
+                frame = frame.convert("RGB")
+                draw = ImageDraw.Draw(frame)
+
+                label = f"Similarity: {score:.4f}"
+                text_position = (12, 12)
+                left, top, right, bottom = draw.textbbox(text_position, label)
+
+                draw.rectangle((left - 5, top - 5, right + 5, bottom + 5), fill="black",)
+                draw.text(text_position, label, fill="white")
+
                 process.stdin.write(frame.tobytes())
 
             process.stdin.close()
             return_code = process.wait()
+
             if return_code != 0:
                 raise subprocess.CalledProcessError(return_code, command)
         finally:
@@ -183,8 +204,8 @@ def __export_matches__(dataset_path, data, top_candidate_dict):
             if process.poll() is None:
                 process.kill()
             process.wait()
-        print(f"Saved all matches to: {output_path}")
 
+        print(f"Saved all matches to: {output_path}")
 
 if __name__ == "__main__":
     main()

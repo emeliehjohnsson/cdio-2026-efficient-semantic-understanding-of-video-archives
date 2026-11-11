@@ -2,3 +2,14 @@ numpy
 Pillow
 opencv-python
 scenedetect
+
+torch==2.5.1
+torchvision==0.20.1
+torchaudio==2.5.1
+xformers
+torchcodec==0.1 
+einops
+timm
+huggingface-hub
+ftfy
+regex

@@ -86,6 +86,6 @@ def shot_boundary_detection(frames: list[Image.Image], method: str) -> list[tupl
     if method == "naive":
         return __naive_SBD(frames)
     elif method == "pyscene":
-        return __pyscene_SBD(frames)
+        return __pyscene_SBD(frames)    
     else:
         return __pyscene_SBD(frames)
