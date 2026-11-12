@@ -1,0 +1,48 @@
+# This config assumes the code is run in a docker image on Nikola.
+
+dataset_base_path = "/datasets/dataset/MSRVTT"
+
+config = {
+    "dataset_path_to_training_split": f"{dataset_base_path}/structured-symlinks/train_list_jsfusion.txt",
+    "dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/val_list_jsfusion.txt",
+    "dataset_path_to_annotations": f"{dataset_base_path}/annotation/MSR_VTT.json",
+
+    "model": "PE" #valid choices: PE 
+    "model_dir": "/datasets/models/perception_models/",
+    "path_to_pretrained_encoder_weights": "/datasets/models/weights/PE-Core-T16-384.pt", #vision and image encoder in one .pt is standard
+
+    "video_encoding_architecture": "clip4clip"
+    "clip4clip_settings":{
+        "style": "seqTransf" #valid choices: seqTransf, teachCLIPStyle
+    },
+
+    "max_frames_per_clip": 12,
+    "batch_size": 64,
+    "epochs": 5,
+    "gradient_clipping_global_norm": 1.0, #normalize all gradients so the global euclidian length is 1.0
+
+    "optimizer_config":{
+        "method": "AdamW",
+        "AdamW_settings":{
+            "Beta1": 0.9,
+            "Beta2": 0.98,
+            "Epsilon": 1e-6
+        },
+    },
+
+    "learning_rate_scheduler":{
+        "warmup_scheduler": "linear",
+        "decay_scheduler": "cosine",
+        "linear_warmup_settings":{
+            "num_steps_in_pct_optimizer_steps": 0.1,
+            "rate": 
+        },
+    },
+
+    "learning_rate":{
+        "pretrained_encoder_lr": 1e-6, #low learning rate for encoders, since they are pretrained
+        "model_weights_lr": 1e-4, #if the architecture has any learned parameters
+        "weight_decay": 1e-2
+    },
+
+}
