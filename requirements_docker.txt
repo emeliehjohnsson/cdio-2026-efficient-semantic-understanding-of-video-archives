@@ -25,3 +25,4 @@ ipykernel
 black
 ruff
 pytest
+tqdm

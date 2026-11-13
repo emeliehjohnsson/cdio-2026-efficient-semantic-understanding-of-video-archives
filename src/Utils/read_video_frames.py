@@ -158,12 +158,13 @@ def read_video_frames(video_path, metadata=None):
         process.wait()
 
 
-def read_video_frame_batches(video_path, ram_gb, metadata=None):
+def read_video_frame_batches(video_path, ram_gb, metadata=None, progress_bar=None):
     """Yield (zero-based start index, frames) for consecutive RAM-sized batches.
 
     Batch size is fixed per video; the last batch may be shorter. Every frame is
     included exactly once. Consume and release each list before requesting the next
     batch (the mains clear it), rather than collecting the batches into a list.
+    When a progress bar is given via tqdm it is updated per decoded frame.
     """
     if metadata is None:
         metadata = read_video_metadata(video_path)
@@ -173,9 +174,27 @@ def read_video_frame_batches(video_path, ram_gb, metadata=None):
     with closing(read_video_frames(video_path, metadata)) as reader:
         for frame in reader:
             frames.append(frame)
+            if progress_bar is not None:
+                progress_bar.update(1)
             if len(frames) == batch_size:
                 yield start, frames
                 start += batch_size
                 frames = []
         if frames:
             yield start, frames
+
+def read_frame_count(video_path):
+    """
+    Return the number of video packets (which is basically frames), or None if unknown.
+    """
+    result = subprocess.run([
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-count_packets", "-show_entries", "stream=nb_read_packets",
+        "-of", "csv=p=0", str(video_path),
+    ], capture_output=True, text=True)
+    try:
+        count = int(result.stdout.strip())
+    except ValueError:
+        return None
+    return count if count > 0 else None
+
