@@ -6,7 +6,7 @@ config = {
     # Paths
     # ----------------------------
     "database_path": "/datasets/dataset/BBC/Videos",
-    "json_database_path": "/scene_embedding_DB/database.json",
+    "json_database_path": "/workspaces/app/DB/database.json",
     "model_dir": "/datasets/models/perception_models/",
     # ----------------------------
     # Run settings
