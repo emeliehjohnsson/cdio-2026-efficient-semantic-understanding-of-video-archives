@@ -5,15 +5,189 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
 from torch.utils.data import DataLoader
+from torch.nn import functional as F
 
-from Utils.dataloading import load_split, get_data_loader
+from Utils.dataloading import load_split
+from Utils.T2VRdataset import VideoDatabase, T2VRDataset, collate_t2vr
+from Utils.modelloading import get_model
+import torch
 
+import math
+
+
+@torch.inference_mode()
+def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
+    """Text-to-video R@1/5/10 (%), one first-listed caption per video.
+
+    Encodes each supplied video once, stores embeddings on CPU, and ranks each
+    caption against EVERY supplied test video. Scoring is chunked to avoid an
+    entire N-by-N similarity matrix. Assumes each video occurs once in the loader.
+    """
+    if dataloader.drop_last:
+        raise ValueError("Test DataLoader must use drop_last=False")
+    device = next(model.parameters()).device
+    was_training = model.training
+    model.eval()
+    video_batches, text_batches = [], []
+    try:
+        for batch in dataloader:
+            if any(not captions for captions in batch["captions"]):
+                raise ValueError("Every test video must have a caption")
+            captions = [[captions[0]] for captions in batch["captions"]]
+            outputs = model(
+                batch["video"].to(device, non_blocking=True), captions
+            )
+            video_batches.append(outputs["video_embeddings"].float().cpu())
+            text_batches.append(outputs["text_embeddings"].float().cpu())
+
+        if not video_batches:
+            raise ValueError("Test DataLoader is empty")
+        videos = F.normalize(torch.cat(video_batches), dim=-1)
+        texts = F.normalize(torch.cat(text_batches), dim=-1)
+        num_videos = videos.shape[0]
+        hits = {1: 0, 5: 0, 10: 0}
+
+        # Row j of texts matches row j of videos, regardless of loader order.
+        for start in range(0, num_videos, 256):
+            queries = texts[start:start + 256]
+            similarities = queries @ videos.T
+            predictions = similarities.topk(min(10, num_videos), dim=1).indices
+            targets = torch.arange(start, start + len(queries)).unsqueeze(1)
+            for k in hits:
+                correct = predictions[:, :min(k, num_videos)].eq(targets).any(dim=1)
+                hits[k] += correct.sum().item()
+
+        metrics = {f"R{k}": 100.0 * count / num_videos for k, count in hits.items()}
+        print(
+            f"Test ({num_videos} videos): "
+            f"R@1={metrics['R1']:.2f}%  "
+            f"R@5={metrics['R5']:.2f}%  "
+            f"R@10={metrics['R10']:.2f}%"
+        )
+        return metrics
+    finally:
+        model.train(was_training)
 
 def main():
-    train_split = load_split(config["dataset_path_to_training_split"])
-    dataloader = get_data_loader(train_split)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = get_model().to(device)
 
-    "model": "PE" #valid choices: PE 
+    # Build the temporary frame database ONCE and share it between both splits.
+    video_db = VideoDatabase(model_dim=model.image_dim, transform=model.preprocess)
+    with open(config["dataset_path_to_training_split"], encoding="utf-8") as f:
+        train_split = [line.strip() for line in f if line.strip()]
+    with open(config["dataset_path_to_test_split"], encoding="utf-8") as f:
+        test_split = [line.strip() for line in f if line.strip()]
+    train_dataset = T2VRDataset(video_db, train_split)
+    test_dataset = T2VRDataset(video_db, test_split)
+
+    training_dataloader = DataLoader(
+        train_dataset,
+        batch_size=config["batch_size"],
+        shuffle=True,
+        collate_fn=collate_t2vr,
+        num_workers=0,
+        pin_memory=device.type == "cuda",
+        drop_last=True,
+    )
+    test_dataloader = DataLoader(
+        test_dataset,
+        batch_size=config["batch_size"],
+        shuffle=False,
+        collate_fn=collate_t2vr,
+        num_workers=0,
+        pin_memory=device.type == "cuda",
+        drop_last=False,
+    )
+
+    optimizer_config = config["optimizer_config"]
+    if optimizer_config["method"] != "AdamW":
+        raise ValueError("This loop implements AdamW")
+    adam = optimizer_config["AdamW_settings"]
+    lr_config = config["learning_rate"]
+
+    encoder_ids = {id(p) for p in model.base_encoder_module.parameters()}
+    encoder_params = [
+        p for p in model.parameters() if p.requires_grad and id(p) in encoder_ids
+    ]
+    new_params = [
+        p for p in model.parameters() if p.requires_grad and id(p) not in encoder_ids
+    ]
+    optimizer = torch.optim.AdamW(
+        [
+            {"params": encoder_params, "lr": lr_config["pretrained_encoder_lr"]},
+            {"params": new_params, "lr": lr_config["model_weights_lr"]},
+        ],
+        betas=(adam["Beta1"], adam["Beta2"]),
+        eps=adam["Epsilon"],
+        weight_decay=lr_config["weight_decay"],
+    )
+
+    epochs = config["epochs"]
+    total_steps = epochs * len(training_dataloader)
+    if total_steps <= 0:
+        raise ValueError("Need positive epochs and at least one training batch")
+    schedule = config["learning_rate_scheduler"]
+    if schedule["warmup_scheduler"] != "linear" or schedule["decay_scheduler"] != "cosine":
+        raise ValueError("This loop implements linear warmup followed by cosine decay")
+    warmup = schedule["linear_warmup_settings"]
+    warmup_fraction = warmup["num_steps_in_pct_optimizer_steps"]
+    start_factor = warmup["rate"]  # e.g. 0.01 = start at 1% of configured LRs.
+    if not 0 <= warmup_fraction < 1 or not 0 < start_factor <= 1:
+        raise ValueError("Require 0 <= warmup fraction < 1 and 0 < rate <= 1")
+    warmup_steps = int(total_steps * warmup_fraction)
+
+    def lr_multiplier(step):
+        if warmup_steps and step < warmup_steps:
+            return start_factor + (1.0 - start_factor) * step / warmup_steps
+        progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
+        progress = min(1.0, max(0.0, progress))
+        return 0.5 * (1.0 + math.cos(math.pi * progress))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_multiplier)
+    for epoch in range(epochs):
+        model.train()
+        loss_sum, videos_seen = 0.0, 0
+
+        for batch in training_dataloader:
+            videos = batch["video"].to(device, non_blocking=True)
+            optimizer.zero_grad(set_to_none=True)
+            outputs = model(videos, batch["captions"])
+            video_embeddings = outputs["video_embeddings"]  # [B,D]
+            text_embeddings = outputs["text_embeddings"]    # [M,D]
+            owners = outputs["caption_to_video"]            # [M]
+
+            # Reuse PE's learned temperature; each video was encoded only once.
+            scale = model.base_encoder_module.logit_scale.exp().clamp(max=100.0)
+            logits = scale * (video_embeddings @ text_embeddings.T)  # [B,M]
+            positives = torch.arange(len(videos), device=device)[:, None].eq(owners[None, :])
+
+            # Video -> text: average the negative log-probability of ALL captions
+            # belonging to that video (supervised-contrastive-style objective).
+            log_probabilities = F.log_softmax(logits, dim=1)
+            video_to_text = -(
+                (log_probabilities * positives).sum(dim=1)
+                / positives.sum(dim=1)
+            ).mean()
+            # Text -> video: each caption's target is its owner video row.
+            text_to_video = F.cross_entropy(logits.T, owners)
+            loss = 0.5 * (video_to_text + text_to_video)
+
+            loss.backward()
+            # Caps large gradient norms; does not increase norms below the limit.
+            torch.nn.utils.clip_grad_norm_(
+                model.parameters(), config["gradient_clipping_global_norm"]
+            )
+            optimizer.step()
+            scheduler.step()
+
+            loss_sum += loss.item() * len(videos)
+            videos_seen += len(videos)
+
+        print(f"Epoch {epoch + 1}/{epochs}: loss={loss_sum / videos_seen:.4f}")
+
+    test(test_dataloader, model)
+
 
 if __name__ == "__main__":
     main()

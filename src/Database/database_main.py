@@ -27,7 +27,7 @@ def __write_database__(database: dict):
             return value.item()
         raise TypeError(f"Cannot serialize {type(value).__name__}")
 
-    with open(config["json_database_path"], "w", encoding="utf-8") as fp:
+    with open(config["json_database_path"], "w+", encoding="utf-8") as fp:
         json.dump(database, fp, default=serialize_numpy)
 
 

@@ -2,6 +2,8 @@ import sys
 from pathlib import Path
 import os
 from PIL import Image
+import re
+import json
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 sys.path.append(str(Path(__file__).resolve().parents[2]))
@@ -11,64 +13,127 @@ from Utils.read_video_frames import read_video_frames
 import torch
 import numpy as np
 from torchvision.transforms import Normalize
+from collections.abc import Callable
+from torch.utils.data import Dataset
 
 class VideoDatabase:
 
-    def __init__(self, model_dim: tuple[int, int], encoder_mean: np.ndarray, encoder_std: np.ndarray) -> None:
+    def __init__(self, model_dim: tuple[int, int], transform: Callable[[Image.Image], torch.Tensor],) -> None:
         self.data_base_path = "frames.npy"
-        self.num_videos = self.__get_num_videos_dataset() 
+
+        video_root = Path(config["dataset_path_to_videos"])
+
+        self.video_paths = sorted(
+            video_root.glob("video*.mp4"),
+            key=lambda path: int(path.stem.removeprefix("video")),
+        )
+
+        self.num_videos = len(self.video_paths)
+
+        # Map IDs such as "video9" to their actual database row.
+        self.video_to_index = {
+            path.stem: index
+            for index, path in enumerate(self.video_paths)
+        }
         self.model_dim = model_dim
         self.num_frames_per_video = config["max_frames_per_clip"]
-        self.mmap_dataset = np.lib.format.open_memmap(
+        self.transform = transform
+        self.__build_video_database()
+        self.mmap_dataset = np.lib.format.open_memmap( self.data_base_path, mode="r")
+
+    def __read_video_frames(self, file: str) -> np.ndarray:
+        frames = [np.asarray( frame.convert("RGB").resize( self.model_dim, resample=Image.Resampling.BILINEAR,),
+        dtype=np.uint8,) for frame in read_video_frames(file, raw_frames=True)]
+
+        assert frames, f"No frames decoded from {file}"
+
+        max_frames = config["max_frames_per_clip"]
+        total_frames = len(frames)
+
+        if total_frames < max_frames:
+            raise ValueError(
+                f"{file} has only {total_frames} frames; "
+                f"expected at least {max_frames}"
+            )
+
+        indices = np.linspace(
+            0,
+            total_frames - 1,
+            num=max_frames,
+            dtype=np.int64,
+        )
+
+        return np.stack([frames[index] for index in indices], axis=0)
+
+    def __build_video_database(self) -> None:
+        width, height = self.model_dim  # PIL uses (width, height)
+
+        mmap_dataset = np.lib.format.open_memmap(
             self.data_base_path,
             mode="w+",
             dtype=np.uint8,
-            shape=(self.num_videos, self.num_frames_per_video, self.model_dim[0], self.model_dim[1], 3) # last dim RGB
+            shape=(self.num_videos, self.num_frames_per_video, height, width, 3)
         )
-        self.normalize = Normalize(mean=encoder_mean, std=encoder_std)
-        self.__build_video_database()
 
-    def __get_num_videos_dataset(self) -> int:
-        dataset_path = config["dataset_path_to_training_split"]
-        with open(dataset_path, "r") as f:
-            cnt = len([line.strip() for line in f])
-        return cnt
+        for video_index, video_path in enumerate(self.video_paths):
+            frames = self.__read_video_frames(str(video_path))
+            mmap_dataset[video_index] = frames
 
-    def __read_video_frames(self, file: str) -> np.ndarray:
-        frames = [np.asarray( frame.resize((self.model_dim[0], self.model_dim[1]), resample=Image.Resampling.BICUBIC),
-            dtype=np.uint8,) for frame in read_video_frames(file, raw_frames=True)]
-        assert frames, f"No frames decoded from {file}"
-        return np.stack(frames, axis=0)
+            # write to disk
+            if (video_index + 1) % 100 == 0:
+                mmap_dataset.flush()
 
-    def __build_video_database(self) -> None:
-        video_database_path = config["dataset_path_to_videos"]
-        directory = os.listdir(video_database_path)
-        for video_index, video_file in enumerate(directory):
-            file = os.fsdecode(video_file)
-            frames = self.__read_video_frames(file)
-
-            self.mmap_dataset[video_index] = frames
-
-            # flush RAM every 100 videos, change this to estimated ram usage!
-            if(video_index + 1) % 100 == 0:
-                self.mmap_dataset.flush()
-
-        self.mmap_dataset.flush()
+        mmap_dataset.flush()
 
     def get_video(self, video_index: int) -> torch.Tensor:
-        video = torch.from_numpy(self.mmap_dataset[video_index].copy())
+        frames = self.mmap_dataset[video_index]  # uint8 [T, H, W, 3]
 
-        video = video.permute(0, 3, 1, 2)
-        video = video.float().div_(255)
+        return torch.stack([self.transform(Image.fromarray(frame)) for frame in frames ])  # float tensor [T, C, H, W]
 
-        video = self.normalize(video)
-        return video
+class T2VRDataset(Dataset):
+
+    def __init__(self, video_db: VideoDatabase, split: list[str]) -> None:
+        super().__init__()
+
+        self.video_db = video_db 
+        self.split = self.__get_split_indices(split)
+        self.captions = self.__get_split_captions(split)
+
+    def __get_split_indices(self, split: list[str]) -> list[int]:
+        # assumes suffix == video index
+        return [int(re.search(r"\d+$", name).group()) for name in split] # type: ignore
+
+    def __get_split_captions(self, split: list[str]) -> list[list[str]]:
+        captions_by_video = {video_id: [] for video_id in split}
+
+        with open(config["dataset_path_to_annotations"], encoding="utf-8") as f:
+            annotations = json.load(f)
+
+        for sentence in annotations["sentences"]:
+            video_id = sentence["video_id"]
+
+            if video_id in captions_by_video:
+                captions_by_video[video_id].append(sentence["caption"])
+
+        for video_id, captions in captions_by_video.items():
+            if not captions:
+                raise ValueError(f"No captions found for {video_id}")
+
+        return [captions_by_video[video_id] for video_id in split]
 
 
+    def __len__(self):
+        return len(self.split)
 
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor | list[str]]:
+        video_index = self.split[index]
+        return {
+            "video": self.video_db.get_video(video_index),
+            "captions": self.captions[index].copy()
+            }
 
-def __read_video(video_path: str) -> torch.Tensor:
-    """
-        returns [T, C, W, H] tensor
-    """
-    num_frames = config["max_frames_per_clip"]
+def collate_t2vr(batch):
+    return {
+        "video": torch.stack([item["video"] for item in batch]),
+        "captions": [item["captions"] for item in batch],
+    }

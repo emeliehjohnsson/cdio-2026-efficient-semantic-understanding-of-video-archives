@@ -10,4 +10,3 @@ def load_split(path_to_split: str) -> list[str]:
     with open(path_to_split, "r") as split:
         video_ids = [line.strip() for line in split]
     return video_ids
-
