@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+from tqdm import tqdm
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -12,7 +13,7 @@ import json
 from SBD.SBD import SBD_init, SBD
 from scene_segmentation import scene_segmentation
 from embed_scene import embed_scene_init, VideoEncoder
-from Utils.read_video_frames import read_video_frame_batches
+from Utils.read_video_frames import read_video_frame_batches, read_frame_count
 
 def __init_database_element__():
     element = np.empty(1)
@@ -52,19 +53,28 @@ def main():
     dataset_dir = [os.listdir(directory)[0]]
     if not config["debug"]:
         dataset_dir = os.listdir(directory)
-        
+
+    file_bar = tqdm(total=len(dataset_dir), desc="Total Videos", unit="file", position=0)
     for file in dataset_dir:
         filename = os.fsdecode(file)
+        file_bar.set_postfix_str(filename)
         database[filename] = __init_database_element__()
 
         video_path = os.path.join(database_path, filename)
 
         scene_index_list = []
         scene_embeddings = []
-        with closing(read_video_frame_batches( video_path, config["video_frame_ram_gb"])) as batches:
+
+        frame_bar = tqdm(total=read_frame_count(video_path), desc=filename, unit="frame", position=1, leave=False)
+        frame_bar.set_postfix(stage="decoding", scenes=0)
+        with closing(read_video_frame_batches(
+            video_path, config["video_frame_ram_gb"], progress_bar=frame_bar
+        )) as batches:
             for frame_start, frames in batches:
                 try:
+                    frame_bar.set_postfix(stage="SBD", scenes=len(scene_index_list))
                     boundaries = __boundary_detection(frames, SBD_model)
+                    frame_bar.set_postfix(stage="embedding", scenes=len(scene_index_list) + len(boundaries))
                     embeddings = scene_embedding_model.encode_video(boundaries, frames)
                     # Modules use batch-local indexes; the database stores original indexes.
                     scene_index_list.extend(
@@ -72,11 +82,15 @@ def main():
                         for start, stop in boundaries
                     )
                     scene_embeddings.extend(embeddings)
+                    frame_bar.set_postfix(stage="decoding", scenes=len(scene_index_list))
                 finally:
                     # Release this batch before the decoder builds the next one.
                     frames.clear()
+        frame_bar.close()
         database[filename] = (scene_index_list, scene_embeddings)
+        file_bar.update(1)
 
+    file_bar.close()
     __write_database__(database)
 
     return

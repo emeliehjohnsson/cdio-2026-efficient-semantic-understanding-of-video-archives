@@ -13,3 +13,4 @@ timm
 huggingface-hub
 ftfy
 regex
+tqdm

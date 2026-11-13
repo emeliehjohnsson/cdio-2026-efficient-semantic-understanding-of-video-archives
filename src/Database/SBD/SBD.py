@@ -9,6 +9,7 @@ from PIL import Image
 from scenedetect import ContentDetector, FrameTimecode
 import cv2
 import numpy as np
+from tqdm import tqdm
 
 
 class SBD(ABC):
@@ -75,7 +76,9 @@ class PysceneSBD(SBD):
             cuts.extend(detector.post_process(last_timecode))
 
         if config["debug"]:
-            print(f"cuts = {cuts}")
+            #print(f"cuts = {cuts}")
+            # tqdm.write prints above any active progress bars so that the print doesn't destroy the progress bars.
+            tqdm.write(f"cuts = {cuts}")
 
         cut_indices = sorted({cut.get_frames() for cut in cuts if 0 < cut.get_frames() < len(frames)})
 
