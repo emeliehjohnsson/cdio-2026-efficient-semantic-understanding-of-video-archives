@@ -1,5 +1,4 @@
-*.npy
-.git
-*.mp4
-*.pt
-__pycache__ 
+**/*.pt
+**/*.pth
+**/*.npy
+**/*.mp4

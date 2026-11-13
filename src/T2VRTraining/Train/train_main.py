@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, random_split
 from torch.nn import functional as F
 
 from Utils.dataloading import load_split
@@ -13,6 +13,7 @@ from Utils.modelloading import get_model
 import torch
 
 import math
+import random
 
 
 @torch.inference_mode()
@@ -68,6 +69,8 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
 
 
 def main():
+    random.seed(config["seed"])
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = get_model().to(device)
 
@@ -77,12 +80,19 @@ def main():
     print("Built database")
     with open(config["dataset_path_to_training_split"], encoding="utf-8") as f:
         train_split = [line.strip() for line in f if line.strip()]
-    with open(config["dataset_path_to_test_split"], encoding="utf-8") as f:
-        test_split = [line.strip() for line in f if line.strip()]
     print("Making train dataset")
-    train_dataset = T2VRDataset(video_db, train_split)
+    full_train_dataset = T2VRDataset(video_db, train_split)
     print("Making test dataset")
-    test_dataset = T2VRDataset(video_db, test_split)
+    num_validation = config["num_validation_videos"]
+
+    train_dataset, validation_dataset = random_split(
+        full_train_dataset,
+        [
+            len(full_train_dataset) - num_validation,
+            num_validation,
+        ],
+        generator=torch.Generator().manual_seed(config.get("seed", config["seed"])),
+    )
 
     print("creating dataloaders")
     training_dataloader = DataLoader(
@@ -94,8 +104,8 @@ def main():
         pin_memory=device.type == "cuda",
         drop_last=True,
     )
-    test_dataloader = DataLoader(
-        test_dataset,
+    validation_dataloader = DataLoader(
+        validation_dataset,
         batch_size=config["batch_size"],
         shuffle=False,
         collate_fn=collate_t2vr,
@@ -217,7 +227,7 @@ def main():
 
         print(f"Epoch {epoch + 1}/{epochs}: loss={loss_sum / videos_seen:.4f}")
 
-    test(test_dataloader, model)
+    test(validation_dataloader, model)
     video_db.close()
     torch.save(model.state_dict(), "clip4clip.pt")
 
