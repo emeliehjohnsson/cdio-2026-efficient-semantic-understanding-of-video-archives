@@ -1,3 +1,6 @@
+from pathlib import Path
+import sys
+
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
@@ -8,5 +11,3 @@ def load_split(path_to_split: str) -> list[str]:
         video_ids = [line.strip() for line in split]
     return video_ids
 
-def get_data_loader(split: list[str]): -> DataLoader:
-define hello
