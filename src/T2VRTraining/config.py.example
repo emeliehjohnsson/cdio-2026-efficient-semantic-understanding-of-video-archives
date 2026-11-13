@@ -5,20 +5,29 @@ dataset_base_path = "/datasets/dataset/MSRVTT"
 config = {
     "dataset_path_to_training_split": f"{dataset_base_path}/structured-symlinks/train_list_jsfusion.txt",
     "dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/val_list_jsfusion.txt",
-    "dataset_path_to_annotations": f"{dataset_base_path}/annotation/MSR_VTT.json",
 
-    "model": "PE" #valid choices: PE 
+    #"dataset_path_to_training_split": f"{dataset_base_path}/structured-symlinks/test_list_mini.txt",
+    #"dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/test_list_mini.txt",
+
+    "dataset_path_to_annotations": f"{dataset_base_path}/annotation/MSR_VTT.json",
+    "dataset_path_to_videos": f"{dataset_base_path}/videos/all",
+
+    "model": "PE", #valid choices: PE 
+    "PE":{
+        "model_name": "PE-Core-T16-384",
+    },
+
     "model_dir": "/datasets/models/perception_models/",
     "path_to_pretrained_encoder_weights": "/datasets/models/weights/PE-Core-T16-384.pt", #vision and image encoder in one .pt is standard
 
-    "video_encoding_architecture": "clip4clip"
+    "video_encoding_architecture": "clip4clip",
     "clip4clip_settings":{
         "style": "seqTransf" #valid choices: seqTransf, teachCLIPStyle
     },
 
     "max_frames_per_clip": 12,
-    "batch_size": 64,
-    "epochs": 5,
+    "batch_size": 8,
+    "epochs": 1,
     "gradient_clipping_global_norm": 1.0, #normalize all gradients so the global euclidian length is 1.0
 
     "optimizer_config":{
@@ -35,7 +44,7 @@ config = {
         "decay_scheduler": "cosine",
         "linear_warmup_settings":{
             "num_steps_in_pct_optimizer_steps": 0.1,
-            "rate": 
+            "rate": 0.01
         },
     },
 

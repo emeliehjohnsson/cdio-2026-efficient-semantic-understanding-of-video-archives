@@ -34,9 +34,7 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
             if any(not captions for captions in batch["captions"]):
                 raise ValueError("Every test video must have a caption")
             captions = [[captions[0]] for captions in batch["captions"]]
-            outputs = model(
-                batch["video"].to(device, non_blocking=True), captions
-            )
+            outputs = model(batch["video"].to(device, non_blocking=True), captions)
             video_batches.append(outputs["video_embeddings"].float().cpu())
             text_batches.append(outputs["text_embeddings"].float().cpu())
 
@@ -49,12 +47,12 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
 
         # Row j of texts matches row j of videos, regardless of loader order.
         for start in range(0, num_videos, 256):
-            queries = texts[start:start + 256]
+            queries = texts[start : start + 256]
             similarities = queries @ videos.T
             predictions = similarities.topk(min(10, num_videos), dim=1).indices
             targets = torch.arange(start, start + len(queries)).unsqueeze(1)
             for k in hits:
-                correct = predictions[:, :min(k, num_videos)].eq(targets).any(dim=1)
+                correct = predictions[:, : min(k, num_videos)].eq(targets).any(dim=1)
                 hits[k] += correct.sum().item()
 
         metrics = {f"R{k}": 100.0 * count / num_videos for k, count in hits.items()}
@@ -68,19 +66,25 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
     finally:
         model.train(was_training)
 
+
 def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = get_model().to(device)
 
     # Build the temporary frame database ONCE and share it between both splits.
+    print("Building database")
     video_db = VideoDatabase(model_dim=model.image_dim, transform=model.preprocess)
+    print("Built database")
     with open(config["dataset_path_to_training_split"], encoding="utf-8") as f:
         train_split = [line.strip() for line in f if line.strip()]
     with open(config["dataset_path_to_test_split"], encoding="utf-8") as f:
         test_split = [line.strip() for line in f if line.strip()]
+    print("Making train dataset")
     train_dataset = T2VRDataset(video_db, train_split)
+    print("Making test dataset")
     test_dataset = T2VRDataset(video_db, test_split)
 
+    print("creating dataloaders")
     training_dataloader = DataLoader(
         train_dataset,
         batch_size=config["batch_size"],
@@ -128,7 +132,10 @@ def main():
     if total_steps <= 0:
         raise ValueError("Need positive epochs and at least one training batch")
     schedule = config["learning_rate_scheduler"]
-    if schedule["warmup_scheduler"] != "linear" or schedule["decay_scheduler"] != "cosine":
+    if (
+        schedule["warmup_scheduler"] != "linear"
+        or schedule["decay_scheduler"] != "cosine"
+    ):
         raise ValueError("This loop implements linear warmup followed by cosine decay")
     warmup = schedule["linear_warmup_settings"]
     warmup_fraction = warmup["num_steps_in_pct_optimizer_steps"]
@@ -149,25 +156,26 @@ def main():
         model.train()
         loss_sum, videos_seen = 0.0, 0
 
-        for batch in training_dataloader:
+        for batch_index, batch in enumerate(training_dataloader, start=1):
             videos = batch["video"].to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
             outputs = model(videos, batch["captions"])
             video_embeddings = outputs["video_embeddings"]  # [B,D]
-            text_embeddings = outputs["text_embeddings"]    # [M,D]
-            owners = outputs["caption_to_video"]            # [M]
+            text_embeddings = outputs["text_embeddings"]  # [M,D]
+            owners = outputs["caption_to_video"]  # [M]
 
             # Reuse PE's learned temperature; each video was encoded only once.
             scale = model.base_encoder_module.logit_scale.exp().clamp(max=100.0)
             logits = scale * (video_embeddings @ text_embeddings.T)  # [B,M]
-            positives = torch.arange(len(videos), device=device)[:, None].eq(owners[None, :])
+            positives = torch.arange(len(videos), device=device)[:, None].eq(
+                owners[None, :]
+            )
 
             # Video -> text: average the negative log-probability of ALL captions
             # belonging to that video (supervised-contrastive-style objective).
             log_probabilities = F.log_softmax(logits, dim=1)
             video_to_text = -(
-                (log_probabilities * positives).sum(dim=1)
-                / positives.sum(dim=1)
+                (log_probabilities * positives).sum(dim=1) / positives.sum(dim=1)
             ).mean()
             # Text -> video: each caption's target is its owner video row.
             text_to_video = F.cross_entropy(logits.T, owners)
@@ -184,9 +192,34 @@ def main():
             loss_sum += loss.item() * len(videos)
             videos_seen += len(videos)
 
+            batch_loss = loss.item()
+            loss_sum += batch_loss * len(videos)
+            videos_seen += len(videos)
+
+            if (
+                batch_index == 1
+                or batch_index % 10 == 0
+                or batch_index == len(training_dataloader)
+            ):
+
+                encoder_lr = optimizer.param_groups[0]["lr"]
+                model_lr = optimizer.param_groups[1]["lr"]
+
+                print(
+                    f"Epoch {epoch + 1}/{epochs} | "
+                    f"Batch {batch_index}/{len(training_dataloader)} | "
+                    f"Loss: {batch_loss:.4f} | "
+                    f"Avg loss: {loss_sum / videos_seen:.4f} | "
+                    f"Encoder LR: {encoder_lr:.2e} | "
+                    f"Model LR: {model_lr:.2e}",
+                    flush=True,
+                )
+
         print(f"Epoch {epoch + 1}/{epochs}: loss={loss_sum / videos_seen:.4f}")
 
     test(test_dataloader, model)
+    video_db.close()
+    torch.save(model.state_dict(), "clip4clip.pt")
 
 
 if __name__ == "__main__":

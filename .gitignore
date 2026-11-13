@@ -8,3 +8,5 @@ __pycache__
 *.mp4
 BBC
 config.py
+*.npy
+*.pt

@@ -7,6 +7,9 @@ from config import config
 
 import torch
 
+sys.path.append(str(config["model_dir"]))
+
+import random
 import core.vision_encoder.pe as pe
 import core.vision_encoder.transforms as transforms
 from PIL import Image
@@ -21,7 +24,8 @@ class Clip4Clip(torch.nn.Module):
         preprocess: Callable[[Image.Image], torch.Tensor],
         embedding_dim: int,
         tokenizer: Callable[[list[str]], torch.Tensor],
-        image_dim: tuple[int, int]) -> None:
+        image_dim: tuple[int, int],
+    ) -> None:
 
         super().__init__()
         head_dim = 64
@@ -39,18 +43,20 @@ class Clip4Clip(torch.nn.Module):
         )
         torch.nn.init.normal_(self.position_embeddings.weight, std=0.01)
 
-        self.temporal_transformer = torch.nn.Sequential(*[
-            torch.nn.TransformerEncoderLayer(
-                d_model=embedding_dim,
-                nhead=embedding_dim // head_dim, #heuristic? not tested 
-                dim_feedforward=4 * embedding_dim,
-                dropout=0.0,
-                activation="gelu",
-                batch_first=True,
-                norm_first=True,
-            )
-            for _ in range(4)
-        ])
+        self.temporal_transformer = torch.nn.Sequential(
+            *[
+                torch.nn.TransformerEncoderLayer(
+                    d_model=embedding_dim,
+                    nhead=embedding_dim // head_dim,  # heuristic? not tested
+                    dim_feedforward=4 * embedding_dim,
+                    dropout=0.0,
+                    activation="gelu",
+                    batch_first=True,
+                    norm_first=True,
+                )
+                for _ in range(4)
+            ]
+        )
 
     def forward(
         self,
@@ -72,12 +78,17 @@ class Clip4Clip(torch.nn.Module):
 
         flat_captions = []
         owners = []
+
         for video_index, group in enumerate(captions):
-            for caption in group:
-                if not isinstance(caption, str):
-                    raise TypeError("Captions must be strings")
-                flat_captions.append(caption)
-                owners.append(video_index)
+            if any(not isinstance(caption, str) for caption in group):
+                raise TypeError("Captions must be strings")
+            if config["one_caption_per_video"]:
+                selected = [random.choice(group) if self.training else group[0]]
+            else:
+                selected = group
+
+            flat_captions.extend(selected)
+            owners.extend([video_index] * len(selected))
 
         video_embeddings = self.encode_video(x)
         tokens = self.tokenizer(flat_captions).to(x.device)
@@ -119,8 +130,10 @@ class Clip4Clip(torch.nn.Module):
         text_features = self.base_encoder_module.encode_text(tokens)
         return F.normalize(text_features.float(), dim=-1)
 
+
 def get_model() -> Clip4Clip:
-    encoder = pe.CLIP.from_config( config["PE"]["model_name"],
+    encoder = pe.CLIP.from_config(
+        config["PE"]["model_name"],
         pretrained=True,
         checkpoint_path=config["path_to_pretrained_encoder_weights"],
     )
@@ -130,5 +143,5 @@ def get_model() -> Clip4Clip:
         preprocess=transforms.get_image_transform(encoder.image_size),
         embedding_dim=encoder.visual.output_dim,
         tokenizer=transforms.get_text_tokenizer(encoder.context_length),
-        image_dim=(encoder.image_size, encoder.image_size)
+        image_dim=(encoder.image_size, encoder.image_size),
     )
