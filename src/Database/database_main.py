@@ -9,7 +9,7 @@ import numpy as np
 from contextlib import closing
 from PIL import Image
 import json
-from SBD.SBD import shot_boundary_detection
+from SBD.SBD import SBD_init, SBD
 from scene_segmentation import scene_segmentation
 from embed_scene import embed_scene_init, VideoEncoder
 from Utils.read_video_frames import read_video_frame_batches
@@ -31,8 +31,8 @@ def __write_database__(database: dict):
         json.dump(database, fp, default=serialize_numpy)
 
 
-def __boundary_detection(frames: list[Image.Image]) -> list[tuple[int, int]]:
-    shot_index_list = shot_boundary_detection(frames, config["SBD"]["method"])
+def __boundary_detection(frames: list[Image.Image], SBD_model: SBD) -> list[tuple[int, int]]:
+    shot_index_list = SBD_model.SBD(frames)
     if config["do_semantic_scene_segmentation"]:
         scene_index_list = scene_segmentation(shot_index_list, frames)
         return scene_index_list
@@ -46,7 +46,8 @@ def main():
 
     database = {}
 
-    model = embed_scene_init()
+    scene_embedding_model = embed_scene_init()
+    SBD_model = SBD_init()
 
     dataset_dir = [os.listdir(directory)[0]]
     if not config["debug"]:
@@ -63,8 +64,8 @@ def main():
         with closing(read_video_frame_batches( video_path, config["video_frame_ram_gb"])) as batches:
             for frame_start, frames in batches:
                 try:
-                    boundaries = __boundary_detection(frames)
-                    embeddings = model.encode_video(boundaries, frames)
+                    boundaries = __boundary_detection(frames, SBD_model)
+                    embeddings = scene_embedding_model.encode_video(boundaries, frames)
                     # Modules use batch-local indexes; the database stores original indexes.
                     scene_index_list.extend(
                         (frame_start + start, frame_start + stop)
