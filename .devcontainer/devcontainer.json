@@ -11,8 +11,8 @@
 	"workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/app,type=bind",
 	"workspaceFolder": "/workspaces/app",
 	"mounts": [
-  	"source=${localEnv:HOME}/data/cdio2026,target=/datasets,type=bind,readonly",
-  	"source=${localEnv:HOME}/data/cdio2026/scene_embedding_DB,target=/scene_embedding_DB,type=bind"
+  		"source=${localEnv:HOME}/data/cdio2026,target=/datasets,type=bind,readonly",
+  		"source=${localEnv:HOME}/data/cdio2026/scene_embedding_DB,target=/scene_embedding_DB,type=bind"
 	],
 	"customizations": {
 		"vscode": {
@@ -46,5 +46,5 @@
     "import torch; import torchvision; import torchaudio; import torchcodec; import xformers; import cv2; print('Torch:', torch.__version__, 'CUDA:', torch.version.cuda, 'GPU available:', torch.cuda.is_available()); assert torch.cuda.is_available(), 'GPU unavailable: check Docker GPU access'; print('GPU:', torch.cuda.get_device_name(0)); print('GPU calculation:', (torch.ones(3, device='cuda') + 1).cpu().tolist())"
   ],
 	"remoteUser": "vscode",
-	"updateRemoteUserUID": true
+	"updateRemoteUserUID": true	
 }
