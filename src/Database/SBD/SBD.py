@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+from abc import ABC, abstractmethod
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -9,83 +10,85 @@ from scenedetect import ContentDetector, FrameTimecode
 import cv2
 import numpy as np
 
-"""
-    This could be implemented using some interface thingy but this is simpler. 
-    abstract interface thing would use some class SBD that has:
 
-    @abstractmethod 
+class SBD(ABC):
+    @abstractmethod
     def SBD(self, frames: list[Image.Image]) -> list[tuple[int, int]]:
         pass
 
-    but this is just makes it more confusing for this simple use case.
-"""
 
-def __naive_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
-    """
-    Performs shot boundary detection in an ordered list of input frames, ie. splits into physical cuts / transitions,
-    this is done by just setting every 30 frames to one shot.
+class NaiveSBD(SBD):
 
-    Input:
-        - frames, ordered list of frames.
+    def SBD(self, frames: list[Image.Image]) -> list[tuple[int, int]]:
+        """
+        Performs shot boundary detection in an ordered list of input frames, ie. splits into physical cuts / transitions,
+        this is done by just setting every 30 frames to one shot.
 
-    Output: 
-        - list of tuples containing start and end frame of shots.
+        Input:
+            - frames, ordered list of frames.
 
-    """
-    shots = [(start, min(start + 29, len(frames) - 1))
-             for start in range(0, len(frames), 30)]
+        Output: 
+            - list of tuples containing start and end frame of shots.
 
-    return shots
+        """
+        shots = [(start, min(start + 29, len(frames) - 1))
+                for start in range(0, len(frames), 30)]
 
-def __pyscene_SBD(frames: list[Image.Image]) -> list[tuple[int, int]]:
-    """
-    Performs shot boundary detection in an ordered list of input frames, ie. splits into physical cuts / transitions.
-    it is done using the pyscenedetect library
+        return shots
 
-    Input:
-        - frames, ordered list of frames.
 
-    Output:
-        - list of tuples containing inclusive start and end frame indexes of shots.
+class PysceneSBD(SBD):
 
-    """
+    def SBD(self, frames: list[Image.Image]) -> list[tuple[int, int]]:
+        
+        """
+        Performs shot boundary detection in an ordered list of input frames, ie. splits into physical cuts / transitions.
+        it is done using the pyscenedetect library
 
-    if not frames:
-        return []
+        Input:
+            - frames, ordered list of frames.
 
-    # Each batch restarts frame indexes at zero, so detector state must restart too.
-    detector = ContentDetector(
-        threshold=config["SBD"]["pyscene"]["threshold"],
-        min_scene_len=config["SBD"]["pyscene"]["min_scene_len"])
+        Output:
+            - list of tuples containing inclusive start and end frame indexes of shots.
 
-    last_timecode = None
-    cuts = []
+        """
 
-    # mp4s are already decoded into images, process frame by frame.
-    for i, frame in enumerate(frames):
-        np_frame = cv2.cvtColor(np.asarray(frame.convert("RGB")), cv2.COLOR_RGB2BGR)
+        if not frames:
+            return []
 
-        last_timecode = FrameTimecode(i, fps=config["dataset_fps"])
-        cuts.extend(detector.process_frame(last_timecode, np_frame))
+        # Each batch restarts frame indexes at zero, so detector state must restart too.
+        detector = ContentDetector(
+            threshold=config["SBD"]["pyscene"]["threshold"],
+            min_scene_len=config["SBD"]["pyscene"]["min_scene_len"])
 
-    if last_timecode is not None:
-        cuts.extend(detector.post_process(last_timecode))
+        last_timecode = None
+        cuts = []
 
-    if config["debug"]:
-        print(f"cuts = {cuts}")
+        # mp4s are already decoded into images, process frame by frame.
+        for i, frame in enumerate(frames):
+            np_frame = cv2.cvtColor(np.asarray(frame.convert("RGB")), cv2.COLOR_RGB2BGR)
 
-    cut_indices = sorted({cut.get_frames() for cut in cuts if 0 < cut.get_frames() < len(frames)})
+            last_timecode = FrameTimecode(i, fps=config["dataset_fps"])
+            cuts.extend(detector.process_frame(last_timecode, np_frame))
 
-    boundaries = [0, *cut_indices, len(frames)]
+        if last_timecode is not None:
+            cuts.extend(detector.post_process(last_timecode))
 
-    ret = [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
+        if config["debug"]:
+            print(f"cuts = {cuts}")
 
-    return ret
+        cut_indices = sorted({cut.get_frames() for cut in cuts if 0 < cut.get_frames() < len(frames)})
 
-def shot_boundary_detection(frames: list[Image.Image], method: str) -> list[tuple[int, int]]:
-    if method == "placeholder":
-        return __naive_SBD(frames)
-    elif method == "pyscene":
-        return __pyscene_SBD(frames)    
+        boundaries = [0, *cut_indices, len(frames)]
+
+        ret = [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
+
+        return ret
+
+def SBD_init() -> SBD:
+    if config["SBD"]["method"] == "placeholder":
+        SBD_model = NaiveSBD()
+        return SBD_model
     else:
-        return __pyscene_SBD(frames)
+        SBD_model = PysceneSBD()
+        return SBD_model
