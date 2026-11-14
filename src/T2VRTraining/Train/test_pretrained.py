@@ -83,7 +83,21 @@ def main():
     random.seed(config["seed"])
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = get_model().to(device)
+
+    model = get_model()
+
+    checkpoint = torch.load(
+        "best_model.pt",
+        map_location="cpu",
+        weights_only=True,
+    )
+    model.load_state_dict(checkpoint["model_state_dict"])
+
+    model = model.to(device)
+    model.eval()
+
+    print(f"Loaded checkpoint from epoch {checkpoint['epoch']}")
+    print(checkpoint["validation_metrics"])
 
     # Build the temporary frame database ONCE and share it between both splits.
     print("Building database")
@@ -93,7 +107,7 @@ def main():
         train_split = [line.strip() for line in f if line.strip()]
     print("Making train dataset")
     full_train_dataset = T2VRDataset(video_db, train_split)
-    print("Making test dataset")
+    print("Making test dataset, for now test dataset == validation dataset")
     num_validation = config["num_validation_videos"]
 
     train_dataset, validation_dataset = random_split(

@@ -178,18 +178,27 @@ def main():
             # Reuse PE's learned temperature; each video was encoded only once.
             scale = model.base_encoder_module.logit_scale.exp().clamp(max=100.0)
             logits = scale * (video_embeddings @ text_embeddings.T)  # [B,M]
-            positives = torch.arange(len(videos), device=device)[:, None].eq(
-                owners[None, :]
-            )
+            if config["one_caption_per_video"]:
+                # One caption per video, in matching order: ordinary symmetric CLIP CE.
+                targets = torch.arange(logits.shape[0], device=logits.device)
 
-            # Video -> text: average the negative log-probability of ALL captions
-            # belonging to that video (supervised-contrastive-style objective).
-            log_probabilities = F.log_softmax(logits, dim=1)
-            video_to_text = -(
-                (log_probabilities * positives).sum(dim=1) / positives.sum(dim=1)
-            ).mean()
-            # Text -> video: each caption's target is its owner video row.
-            text_to_video = F.cross_entropy(logits.T, owners)
+                video_to_text = F.cross_entropy(logits, targets)
+                text_to_video = F.cross_entropy(logits.T, targets)
+
+            else:
+                # All captions belonging to a video are positives.
+                positives = torch.arange(
+                    logits.shape[0], device=logits.device
+                )[:, None].eq(owners[None, :])
+
+                log_probabilities = F.log_softmax(logits, dim=1)
+                video_to_text = -(
+                    (log_probabilities * positives).sum(dim=1)
+                    / positives.sum(dim=1)
+                ).mean()
+
+                text_to_video = F.cross_entropy(logits.T, owners)
+
             loss = 0.5 * (video_to_text + text_to_video)
 
             loss.backward()
