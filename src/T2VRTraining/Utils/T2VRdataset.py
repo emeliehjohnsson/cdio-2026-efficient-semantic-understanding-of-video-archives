@@ -28,7 +28,7 @@ class VideoDatabase:
         model_dim: tuple[int, int],
         transform: Callable[[Image.Image], torch.Tensor],
     ) -> None:
-        self.data_base_path = "frames.npy"
+        self.data_base_path = config["npy_database_path"]
 
         video_root = Path(config["dataset_path_to_videos"])
 
@@ -169,7 +169,7 @@ class VideoDatabase:
 
     def __build_video_database(self) -> None:
         width, height = self.model_dim
-        num_threads = 6
+        num_threads = 14
 
         mmap_dataset = np.lib.format.open_memmap(
             self.data_base_path,
