@@ -169,7 +169,7 @@ class VideoDatabase:
 
     def __build_video_database(self) -> None:
         width, height = self.model_dim
-        num_threads = 14
+        num_threads = config["num_threads_database_build"]
 
         mmap_dataset = np.lib.format.open_memmap(
             self.data_base_path,

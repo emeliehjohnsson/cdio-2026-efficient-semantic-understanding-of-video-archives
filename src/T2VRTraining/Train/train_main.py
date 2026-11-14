@@ -162,6 +162,7 @@ def main():
         return 0.5 * (1.0 + math.cos(math.pi * progress))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_multiplier)
+    best_r1 = float("-inf")
     for epoch in range(epochs):
         model.train()
         loss_sum, videos_seen = 0.0, 0
@@ -226,10 +227,29 @@ def main():
                 )
 
         print(f"Epoch {epoch + 1}/{epochs}: loss={loss_sum / videos_seen:.4f}")
+        metrics = test(validation_dataloader, model)
+
+        if metrics["R1"] > best_r1:
+            best_r1 = metrics["R1"]
+
+            torch.save(
+                {
+                    "epoch": epoch + 1,
+                    "model_state_dict": model.state_dict(),
+                    "validation_metrics": metrics,
+                },
+                "best_model.pt",
+            )
+
+            print(
+                f"Saved checkpoint: validation R@1={best_r1:.2f}%",
+                flush=True,
+            )
+
 
     test(validation_dataloader, model)
     video_db.close()
-    torch.save(model.state_dict(), "clip4clip.pt")
+    torch.save(model.state_dict(), "final_model_clip4clip.pt")
 
 
 if __name__ == "__main__":
