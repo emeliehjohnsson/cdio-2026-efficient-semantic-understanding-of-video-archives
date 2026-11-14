@@ -1,5 +1,7 @@
 import sys
 from pathlib import Path
+import csv
+import time
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -69,9 +71,13 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
 
 
 def main():
+    run_start = time.perf_counter()
     random.seed(config["seed"])
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    gpu = config["gpu"]
+    device = torch.device(f"cuda:{gpu}")
+    print(f"Device: {device}")
+    print(f"GPU: {torch.cuda.get_device_name(device)}")
     model = get_model().to(device)
 
     # Build the temporary frame database ONCE and share it between both splits.
@@ -163,7 +169,24 @@ def main():
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_multiplier)
     best_r1 = float("-inf")
+
+    log_fields = [
+        "epoch",
+        "elapsed_seconds",
+        "epoch_seconds",
+        "mean_loss",
+        "R1",
+        "R5",
+        "R10",
+    ]
+
+    # Starts a new log for this run.
+    with open("log.txt", "w", newline="", encoding="utf-8") as f:
+        csv.DictWriter(f, fieldnames=log_fields).writeheader()
+
+    best_r1 = float("-inf")
     for epoch in range(epochs):
+        epoch_start = time.perf_counter()
         model.train()
         loss_sum, videos_seen = 0.0, 0
 
@@ -187,30 +210,25 @@ def main():
 
             else:
                 # All captions belonging to a video are positives.
-                positives = torch.arange(
-                    logits.shape[0], device=logits.device
-                )[:, None].eq(owners[None, :])
+                positives = torch.arange(logits.shape[0], device=logits.device)[
+                    :, None
+                ].eq(owners[None, :])
 
                 log_probabilities = F.log_softmax(logits, dim=1)
                 video_to_text = -(
-                    (log_probabilities * positives).sum(dim=1)
-                    / positives.sum(dim=1)
+                    (log_probabilities * positives).sum(dim=1) / positives.sum(dim=1)
                 ).mean()
 
                 text_to_video = F.cross_entropy(logits.T, owners)
 
-            loss = 0.5 * (video_to_text + text_to_video)
+            loss = video_to_text + text_to_video
 
             loss.backward()
-            # Caps large gradient norms; does not increase norms below the limit.
             torch.nn.utils.clip_grad_norm_(
                 model.parameters(), config["gradient_clipping_global_norm"]
             )
             optimizer.step()
             scheduler.step()
-
-            loss_sum += loss.item() * len(videos)
-            videos_seen += len(videos)
 
             batch_loss = loss.item()
             loss_sum += batch_loss * len(videos)
@@ -235,7 +253,7 @@ def main():
                     flush=True,
                 )
 
-        print(f"Epoch {epoch + 1}/{epochs}: loss={loss_sum / videos_seen:.4f}")
+        mean_loss = loss_sum / videos_seen
         metrics = test(validation_dataloader, model)
 
         if metrics["R1"] > best_r1:
@@ -247,7 +265,7 @@ def main():
                     "model_state_dict": model.state_dict(),
                     "validation_metrics": metrics,
                 },
-                "best_model.pt",
+                f"gpu_{gpu}_one_cap_best_model.pt",
             )
 
             print(
@@ -255,10 +273,36 @@ def main():
                 flush=True,
             )
 
+        now = time.perf_counter()
+        elapsed_seconds = now - run_start
+        epoch_seconds = now - epoch_start
+
+        with open(f"gpu_{gpu}_log.txt", "a", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=log_fields)
+            writer.writerow(
+                {
+                    "epoch": epoch + 1,
+                    "elapsed_seconds": elapsed_seconds,
+                    "epoch_seconds": epoch_seconds,
+                    "mean_loss": mean_loss,
+                    "R1": metrics["R1"],
+                    "R5": metrics["R5"],
+                    "R10": metrics["R10"],
+                }
+            )
+
+        print(
+            f"Epoch {epoch + 1}/{epochs} | "
+            f"Mean loss: {mean_loss:.4f} | "
+            f"Validation R@1: {metrics['R1']:.2f}% | "
+            f"Epoch time: {epoch_seconds / 60:.1f} min | "
+            f"Elapsed: {elapsed_seconds / 60:.1f} min",
+            flush=True,
+        )
 
     test(validation_dataloader, model)
     video_db.close()
-    torch.save(model.state_dict(), "final_model_clip4clip.pt")
+    torch.save(model.state_dict(), f"gpu_{gpu}_one_cap_final_model_clip4clip.pt")
 
 
 if __name__ == "__main__":

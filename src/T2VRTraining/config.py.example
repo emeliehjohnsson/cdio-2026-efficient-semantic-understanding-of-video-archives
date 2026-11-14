@@ -9,6 +9,7 @@ config = {
     #"dataset_path_to_training_split": f"{dataset_base_path}/structured-symlinks/test_list_mini.txt",
     #"dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/test_list_mini.txt",
 
+    "npy_database_path": f"{dataset_base_path}/frames.npy",
     "dataset_path_to_annotations": f"{dataset_base_path}/annotation/MSR_VTT.json",
     "dataset_path_to_videos": f"{dataset_base_path}/videos/all",
 
