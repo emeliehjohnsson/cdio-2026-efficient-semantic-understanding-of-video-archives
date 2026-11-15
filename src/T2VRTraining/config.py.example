@@ -5,57 +5,46 @@ dataset_base_path = "/datasets/dataset/MSRVTT"
 config = {
     "dataset_path_to_training_split": f"{dataset_base_path}/structured-symlinks/train_list_jsfusion.txt",
     "dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/val_list_jsfusion.txt",
-
-    #"dataset_path_to_training_split": f"{dataset_base_path}/structured-symlinks/test_list_mini.txt",
-    #"dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/test_list_mini.txt",
-
-    "npy_database_path": f"{dataset_base_path}/frames.npy",
+    # "npy_database_path": f"{dataset_base_path}/frames.npy",
+    "npy_database_path": "./frames.npy",
     "dataset_path_to_annotations": f"{dataset_base_path}/annotation/MSR_VTT.json",
     "dataset_path_to_videos": f"{dataset_base_path}/videos/all",
-
-    "model": "PE", #valid choices: PE 
-    "PE":{
+    "save_path_checkpoints": "/datasets/models/weights/our_checkpoints/T2VR",
+    "checkpoint_name": "meanpool_finetune",
+    "model": "PE",  # valid choices: PE
+    "PE": {
         "model_name": "PE-Core-T16-384",
     },
-
     "seed": 67,
-
     "model_dir": "/datasets/models/perception_models/",
-    "path_to_pretrained_encoder_weights": "/datasets/models/weights/PE-Core-T16-384.pt", #vision and image encoder in one .pt is standard
-
+    "path_to_pretrained_encoder_weights": "/datasets/models/weights/PE-Core-T16-384.pt",  # vision and image encoder in one .pt is standard
     "video_encoding_architecture": "clip4clip",
-    "clip4clip_settings":{
-        "style": "seqTransf" #valid choices: seqTransf, teachCLIPStyle
+    "clip4clip_settings": {
+        "pooling_method": "meanpool"  # valid choices: seqTransf, meanpool
     },
-    "num_threads_database_build": 12, #set to (logical) num_cores / 2
+    "num_threads_database_build": 12,  # set to (logical) num_cores / 2
     "num_validation_videos": 1000,
     "max_frames_per_clip": 8,
     "batch_size": 12,
-    "epochs": 20,
-    "gradient_clipping_global_norm": 1.0, #normalize all gradients so the global euclidian length is 1.0
-
-    "optimizer_config":{
+    "epochs": 5,
+    "gpu": 0,  # which gpu to run training on
+    "gradient_clipping_global_norm": 1.0,  # normalize all gradients so the global euclidian length is 1.0
+    "optimizer_config": {
         "method": "AdamW",
-        "AdamW_settings":{
-            "Beta1": 0.9,
-            "Beta2": 0.98,
-            "Epsilon": 1e-6
-        },
+        "AdamW_settings": {"Beta1": 0.9, "Beta2": 0.98, "Epsilon": 1e-6},
     },
-
-    "learning_rate_scheduler":{
+    "learning_rate_scheduler": {
         "warmup_scheduler": "linear",
         "decay_scheduler": "cosine",
-        "linear_warmup_settings":{
+        "linear_warmup_settings": {
             "num_steps_in_pct_optimizer_steps": 0.1,
-            "rate": 0.01
+            "rate": 0.01,
         },
     },
-
-    "learning_rate":{
-        "pretrained_encoder_lr": 1e-6, #low learning rate for encoders, since they are pretrained
-        "model_weights_lr": 1e-4, #if the architecture has any learned parameters
-        "weight_decay": 1e-2
+    "learning_rate": {
+        "pretrained_encoder_lr": 1e-6,  # low learning rate for encoders, since they are pretrained
+        "model_weights_lr": 1e-3,  # if the architecture has any learned parameters
+        "weight_decay": 1e-2,
     },
-    "one_caption_per_video": False
+    "one_caption_per_video": True,
 }

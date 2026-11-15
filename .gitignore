@@ -10,4 +10,4 @@ BBC
 config.py
 *.npy
 *.pt
-log.txt
+*log.txt

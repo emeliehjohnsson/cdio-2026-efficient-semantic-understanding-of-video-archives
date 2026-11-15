@@ -104,10 +104,12 @@ def main():
     training_dataloader = DataLoader(
         train_dataset,
         batch_size=config["batch_size"],
-        shuffle=True,
+        shuffle=False,
         collate_fn=collate_t2vr,
-        num_workers=0,
+        num_workers=4,
         pin_memory=device.type == "cuda",
+        persistent_workers=True,
+        prefetch_factor=4,
         drop_last=True,
     )
     validation_dataloader = DataLoader(
@@ -115,9 +117,11 @@ def main():
         batch_size=config["batch_size"],
         shuffle=False,
         collate_fn=collate_t2vr,
-        num_workers=0,
+        num_workers=4,
         pin_memory=device.type == "cuda",
-        drop_last=False,
+        persistent_workers=True,
+        prefetch_factor=4,
+        drop_last=True,
     )
 
     optimizer_config = config["optimizer_config"]

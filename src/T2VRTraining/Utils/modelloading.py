@@ -38,31 +38,32 @@ class Clip4Clip(torch.nn.Module):
         self.tokenizer = tokenizer
         self.image_dim = image_dim
 
-        self.position_embeddings = torch.nn.Embedding(
-            config["max_frames_per_clip"], embedding_dim
-        )
-        torch.nn.init.normal_(self.position_embeddings.weight, std=0.01)
+        self.max_frames = config["max_frames_per_clip"]
 
-        self.temporal_transformer = torch.nn.Sequential(
-            *[
-                torch.nn.TransformerEncoderLayer(
-                    d_model=embedding_dim,
-                    nhead=embedding_dim // head_dim,  # heuristic? not tested
-                    dim_feedforward=4 * embedding_dim,
-                    dropout=0.0,
-                    activation="gelu",
-                    batch_first=True,
-                    norm_first=True,
-                )
-                for _ in range(4)
-            ]
-        )
+        if config["clip4clip_settings"]["pooling_method"] == "seqtransf":
+
+            self.position_embeddings = torch.nn.Embedding( config["max_frames_per_clip"], embedding_dim)
+
+            torch.nn.init.normal_(self.position_embeddings.weight, std=0.01)
+
+            self.temporal_transformer = torch.nn.Sequential(*[
+                    torch.nn.TransformerEncoderLayer(
+                        d_model=embedding_dim,
+                        nhead=embedding_dim // head_dim,  # heuristic? not tested
+                        dim_feedforward=4 * embedding_dim,
+                        dropout=0.0,
+                        activation="gelu",
+                        batch_first=True,
+                        norm_first=True,
+                    ) for _ in range(4)
+                ]
+            )
 
     def forward(
         self,
         x: torch.Tensor,
-        captions: list[list[str]],
-    ) -> dict[str, torch.Tensor]:
+        captions: list[list[str]]) -> dict[str, torch.Tensor]:
+
         """Encode each video once and all its captions in one text batch.
 
         Returns video_embeddings [B,D], text_embeddings [M,D], and
@@ -101,29 +102,35 @@ class Clip4Clip(torch.nn.Module):
         }
 
     def encode_video(self, x: torch.Tensor) -> torch.Tensor:
-        """Encode preprocessed videos [B,T,C,H,W] into unit vectors [B,D]."""
         if x.ndim != 5:
-            raise ValueError("Expected input shaped [B,T,C,H,W]")
+            raise ValueError("Expected videos shaped [B,T,C,H,W]")
+
         batch_size, num_frames, channels, height, width = x.shape
-        if not 1 <= num_frames <= self.position_embeddings.num_embeddings:
+        if not 1 <= num_frames <= self.max_frames:
             raise ValueError("Frame count must be between 1 and max_frames_per_clip")
 
-        # Run the image encoder independently for each frame, retaining gradients.
         images = x.reshape(batch_size * num_frames, channels, height, width)
         frame_features = self.base_encoder_module.encode_image(images)
         frame_features = frame_features.reshape(
             batch_size, num_frames, self.embedding_dim
-        ).to(dtype=self.position_embeddings.weight.dtype)
+        )
 
-        positions = torch.arange(num_frames, device=x.device)
-        temporal_input = frame_features + self.position_embeddings(positions)
-        temporal_features = self.temporal_transformer(temporal_input)
+        if self.pooling_method == "seqtransf":
+            frame_features = frame_features.to(
+                dtype=self.position_embeddings.weight.dtype
+            )
+            positions = torch.arange(num_frames, device=x.device)
+            temporal_input = frame_features + self.position_embeddings(positions)
+            frame_features = (
+                frame_features + self.temporal_transformer(temporal_input)
+            )
 
-        # Residual around the temporal stack, then frame normalization and pooling.
-        frame_features = frame_features + temporal_features
-        frame_features = F.normalize(frame_features, dim=-1)
+        # Normalize individual frames, average over time, normalize the video, this part is 
+        # the same in the seqtransf and mean pooling methods. 
+        frame_features = F.normalize(frame_features.float(), dim=-1)
         video_features = frame_features.mean(dim=1)
-        return F.normalize(video_features.float(), dim=-1)
+
+        return F.normalize(video_features, dim=-1)
 
     def encode_text(self, tokens: torch.Tensor) -> torch.Tensor:
         """Encode tokenized captions into unit vectors [N,D]."""

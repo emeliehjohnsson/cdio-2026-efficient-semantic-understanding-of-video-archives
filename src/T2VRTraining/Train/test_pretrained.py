@@ -87,7 +87,7 @@ def main():
     model = get_model()
 
     checkpoint = torch.load(
-        "best_model.pt",
+        "one_cap_best_model.pt",
         map_location="cpu",
         weights_only=True,
     )
