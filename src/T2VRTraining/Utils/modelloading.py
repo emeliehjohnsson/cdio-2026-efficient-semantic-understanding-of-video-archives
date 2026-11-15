@@ -137,18 +137,35 @@ class Clip4Clip(torch.nn.Module):
         text_features = self.base_encoder_module.encode_text(tokens)
         return F.normalize(text_features.float(), dim=-1)
 
+class GradCacheCLIPEncoder(torch.nn.Module):
 
-def get_model() -> Clip4Clip:
+    def __init__(self, Clip4ClipModel: Clip4Clip) -> None:
+        super().__init__()
+        self.model = Clip4ClipModel
+
+    def forward(self, videos: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
+        videos = videos.to(tokens.device)
+
+        video_embedding = self.model.encode_video(videos)
+        text_embedding = self.model.encode_text(tokens)
+
+        return torch.cat([video_embedding.float(), text_embedding.float()], dim=-1)
+
+
+
+
+def get_model() -> tuple[Clip4Clip, GradCacheCLIPEncoder]:
     encoder = pe.CLIP.from_config(
         config["PE"]["model_name"],
         pretrained=True,
         checkpoint_path=config["path_to_pretrained_encoder_weights"],
     )
 
-    return Clip4Clip(
+    clip4clipmodel = Clip4Clip(
         base_encoder_module=encoder,
         preprocess=transforms.get_image_transform(encoder.image_size),
         embedding_dim=encoder.visual.output_dim,
         tokenizer=transforms.get_text_tokenizer(encoder.context_length),
         image_dim=(encoder.image_size, encoder.image_size),
     )
+    return clip4clipmodel, GradCacheCLIPEncoder(clip4clipmodel)

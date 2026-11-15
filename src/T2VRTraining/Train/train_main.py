@@ -80,7 +80,8 @@ def main():
     device = torch.device(f"cuda:{gpu}")
     print(f"Device: {device}")
     print(f"GPU: {torch.cuda.get_device_name(device)}")
-    model = get_model().to(device)
+    model, cached_model = get_model()
+    cached_model = cached_model.to(device)
 
     # Build the temporary frame database ONCE and share it between both splits.
     print("Building database")
@@ -105,13 +106,13 @@ def main():
     print("creating dataloaders")
     training_dataloader = DataLoader(
         train_dataset,
-        batch_size=config["batch_size"],
-        shuffle=False,
+        batch_size=config["grad_cache_total_bz"],
+        shuffle=True,
         collate_fn=collate_t2vr,
         num_workers=4,
-        pin_memory=device.type == "cuda",
-        persistent_workers=True,
         prefetch_factor=4,
+        persistent_workers=True,
+        pin_memory=True,
         drop_last=True,
     )
     validation_dataloader = DataLoader(
@@ -125,6 +126,7 @@ def main():
         prefetch_factor=4,
         drop_last=False,
     )
+
     print(f"validation accuracy before training:")
     test(validation_dataloader, model)
 
@@ -189,10 +191,28 @@ def main():
     ]
 
     # Starts a new log for this run.
-    with open("log.txt", "w", newline="", encoding="utf-8") as f:
+    with open(f"gpu_{gpu}_log.txt", "w", newline="", encoding="utf-8") as f:
         csv.DictWriter(f, fieldnames=log_fields).writeheader()
 
     best_r1 = float("-inf")
+
+    def clip_loss(repr: torch.Tensor) -> torch.Tensor:
+        #assumes repr shape [B, 2D] ie. use the correct class in modelloading
+        video_embeddings, text_embeddings = repr.chunk(2, dim=-1)
+
+        scale = model.base_encoder_module.logit_scale.exp().clamp(max=100.0)
+        logits = scale * (video_embeddings @ text_embeddings.T)  # [B,M]
+        targets = torch.arange(logits.shape[0], device=logits.device)
+
+        return F.cross_entropy(logits, targets) +  F.cross_entropy(logits.T, targets)
+
+    gradient_cache = GradCache(
+    models=[cached_encoder],
+    chunk_sizes=config["batch_size"],
+    loss_fn=clip_loss,
+    fp16=False,  # BF16 autocast is handled inside our adapter.
+)
+
     for epoch in range(epochs):
         epoch_start = time.perf_counter()
         model.train()
@@ -213,8 +233,6 @@ def main():
                 # One caption per video, in matching order: ordinary symmetric CLIP CE.
                 targets = torch.arange(logits.shape[0], device=logits.device)
 
-                video_to_text = F.cross_entropy(logits, targets)
-                text_to_video = F.cross_entropy(logits.T, targets)
 
             else:
                 # All captions belonging to a video are positives.
