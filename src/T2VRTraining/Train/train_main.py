@@ -17,6 +17,8 @@ import torch
 import math
 import random
 
+from grad_cache import GradCache
+
 
 @torch.inference_mode()
 def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
@@ -121,8 +123,10 @@ def main():
         pin_memory=device.type == "cuda",
         persistent_workers=True,
         prefetch_factor=4,
-        drop_last=True,
+        drop_last=False,
     )
+    print(f"validation accuracy before training:")
+    test(validation_dataloader, model)
 
     optimizer_config = config["optimizer_config"]
     if optimizer_config["method"] != "AdamW":
@@ -269,7 +273,7 @@ def main():
                     "model_state_dict": model.state_dict(),
                     "validation_metrics": metrics,
                 },
-                f"gpu_{gpu}_one_cap_best_model.pt",
+                f"{config['save_path_checkpoints']}gpu_{gpu}_one_cap_best_model.pt",
             )
 
             print(
@@ -304,9 +308,7 @@ def main():
             flush=True,
         )
 
-    test(validation_dataloader, model)
     video_db.close()
-    torch.save(model.state_dict(), f"gpu_{gpu}_one_cap_final_model_clip4clip.pt")
 
 
 if __name__ == "__main__":

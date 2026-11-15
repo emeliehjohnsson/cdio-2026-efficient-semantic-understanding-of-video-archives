@@ -115,7 +115,7 @@ class Clip4Clip(torch.nn.Module):
             batch_size, num_frames, self.embedding_dim
         )
 
-        if self.pooling_method == "seqtransf":
+        if config["clip4clip_settings"]["pooling_method"] == "seqtransf":
             frame_features = frame_features.to(
                 dtype=self.position_embeddings.weight.dtype
             )
