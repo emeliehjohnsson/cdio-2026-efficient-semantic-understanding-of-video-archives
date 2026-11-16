@@ -26,8 +26,3 @@ black
 ruff
 pytest
 tqdm
-
-onnxruntime-gpu==1.20.2
-onnx
-scipy
-scikit-image==0.26.*
