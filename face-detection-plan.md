@@ -8,18 +8,7 @@ To find a *specific* person we need a model trained to tell people apart. Face r
 
 We will use **InsightFace** because it does all steps in one call (find the face, align it, embed it). The ArcFace model is a standard baseline that's easy to cite and it has a cheap and an bigger and more accurate model (`buffalo_s` / `buffalo_l`). 
 
-## The issues added by me
-
-| Step | Issue | What | Status |
-|---|---|---|---|
-| 1 | #80 | Detect faces and save embeddings for a few videos | in progress |
-| 2 | #74 | Choose test videos with recurring people (since BBC Planet Earth has almost no people) | to do |
-| 3 | #76 | Link faces to the shots in our shot database, settings and dependencies in place | later |
-| 4 | #77 | Add a person from photos + name, and search for the shots where they appear | later |
-| 5 | #78 | Combine person and text search | later, if time |
-| 6 | #79 | Evaluate: precision/recall per person, time per frame, storage | later |
-
-## What this branch does
+## What have been done
 
 For each video:
 
@@ -58,4 +47,3 @@ If InsightFace doesn't work then a fallback could be OpenCV's YuNet + SFace (wor
 - **Frames per shot vs every n-th frame:** now we take every n-th frame of the video. When linking to shots (which is issue #76) it may be better to take a few frames per shot instead but we have to ensure that no faces are missed.
 - **Filtering:** Decide on which minimum face size and detection score to keep (its a TODO in `embed_faces.py`).
 - **Frame indexes:** the indexes should match the shot database since both count frames the same way with ffmpeg, but this also have to be tested when linking faces to shots.
-- **Dependencies:** add `insightface` and `onnxruntime-gpu` to `requirements_docker.txt`. Hopefully that should work. 
