@@ -10,6 +10,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 from config import config
 
 sys.path.append(str(config["model_dir"]))
+sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 import core.vision_encoder.pe as pe
 import core.vision_encoder.transforms as transforms
@@ -51,9 +52,7 @@ class Clip4ClipVideoEncoder(VideoEncoder):
                 # One batch and GPU transfer per boundary.
                 batch = torch.stack([self.preprocess(video[int(i)]) for i in indices ]).to(self.device)
 
-                frame_features = self.model.encode_image(
-                    batch, normalize=True
-                ).float()
+                frame_features = self.model.encode_image(batch, normalize=True).float()
 
                 # CLIP4Clip-style pooling: normalize frames, average,
                 # then normalize the resulting segment embedding.

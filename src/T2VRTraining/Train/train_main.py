@@ -272,7 +272,7 @@ def main():
                     "model_state_dict": model.state_dict(),
                     "validation_metrics": metrics,
                 },
-                f"{config['save_path_checkpoints']}gpu_{gpu}_one_cap_best_model.pt",
+                f"{config['save_path_checkpoints']}gpu_{gpu}_{config['checkpoint_name']}.pt",
             )
 
             print(

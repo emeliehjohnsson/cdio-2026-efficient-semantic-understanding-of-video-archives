@@ -153,7 +153,6 @@ class GradCacheCLIPEncoder(torch.nn.Module):
 
 
 
-
 def get_model() -> tuple[Clip4Clip, GradCacheCLIPEncoder]:
     encoder = pe.CLIP.from_config(
         config["PE"]["model_name"],
