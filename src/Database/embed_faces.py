@@ -6,9 +6,11 @@ import sys
 import cv2
 import numpy as np
 from PIL import Image
+import warnings
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
+warnings.filterwarnings("ignore", category=FutureWarning, module="insightface")
 from config import config
 
 

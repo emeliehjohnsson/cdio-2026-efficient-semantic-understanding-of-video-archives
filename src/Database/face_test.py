@@ -8,6 +8,7 @@ import sys
 import os
 import json
 from contextlib import closing
+from collections import defaultdict
 
 import numpy as np
 from PIL import ImageDraw
@@ -32,9 +33,6 @@ def __read_face_database__():
     assert len(embeddings) == len(metadata)
     return embeddings, metadata
 
-
-
-from collections import defaultdict
 
 def draw_faces(metadata: list[dict]):
     """
