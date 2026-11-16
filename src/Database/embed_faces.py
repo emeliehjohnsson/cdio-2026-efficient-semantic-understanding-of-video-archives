@@ -31,7 +31,7 @@ class FaceEncoder(ABC):
 
 
 class InsightFaceEncoder(FaceEncoder):
-    def __init__(self, model_name, model_dir, det_size, ctx_id):
+    def __init__(self, model_name, model_dir, det_size, gpu):
         """
         Loads InsightFace (detector + ArcFace embedder)
 
@@ -39,14 +39,14 @@ class InsightFaceEncoder(FaceEncoder):
             - model_name, "buffalo_l" (accurate) or "buffalo_s" (cheap).
             - model_dir, folder with the models
             - det_size, detection uses rezises frames (det_size, det_size).
-            - ctx_id, GPU index, -1 for CPU.
+            - gpu, GPU index, -1 for CPU.
         """
         # Imported here and not at the top, so the placeholder works without InsightFace installed.
         from insightface.app import FaceAnalysis
 
         # Only load what we use: InsightFace also has age/gender and landmark models.
         self.app = FaceAnalysis(name=model_name, root=str(model_dir), allowed_modules=["detection", "recognition"])
-        self.app.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
+        self.app.prepare(ctx_id=gpu, det_size=(det_size, det_size))
 
     @property
     def embedding_length(self):
@@ -94,7 +94,7 @@ class PlaceHolderFaceEncoder(FaceEncoder):
 def embed_faces_init() -> FaceEncoder:
     if config["face"]["method"] == "insightface":
         settings = config["face"]["insightface"]
-        model = InsightFaceEncoder(settings["model_name"], settings["model_dir"], settings["det_size"], settings["ctx_id"])
+        model = InsightFaceEncoder(settings["model_name"], settings["model_dir"], settings["det_size"], settings["gpu"])
         return model
     else:
         model = PlaceHolderFaceEncoder()

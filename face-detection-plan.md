@@ -46,21 +46,12 @@ If InsightFace doesn't work then a fallback could be OpenCV's YuNet + SFace (wor
 
 ## How to run it
 
-1. On Nikola in the container: `pip install insightface onnxruntime-gpu`
-2. Put the model in the models folder once (like the PE-Core weights). On Nikola, outside the container, since `/datasets` is read-only inside it:
-   ```sh
-   mkdir -p ~/data/cdio2026/models/insightface/models/buffalo_l
-   cd ~/data/cdio2026/models/insightface/models/buffalo_l
-   wget https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip
-   unzip buffalo_l.zip && rm buffalo_l.zip
-   ```
-   The `.onnx` files should end up directly in `buffalo_l/` (if the zip makes an extra `buffalo_l/` folder, move the files up). Inside the container this is `/datasets/models/insightface`, which is `model_dir` in the config.
-3. Update config if not done to the new example. 
-4. We need to point `database_path` at videos with people (e.g. `/datasets/dataset/MSRVTT/videos/all`?). Keeping `debug: True` only reads the first video.
-5. Run `python3 src/Database/face_index_main.py`
-6. Check the output: `faces.npy` should hopefully have shape `(#of_faces, 512)` and as many rows as `faces_meta.json` has entries, if not I need to bugfix.
-
-`"method": "placeholder"` runs the pipeline without InsightFace.
+1. Pull the branch and rebuild the container (new requirements)
+2. The model is already on Nikola in `/datasets/models/insightface/models/buffalo_l/`.
+3. Copy the `face` section from `config_nikola.py.example` into your `config.py`. Set `gpu` to a GPU that is free (check available gpus bu typing `nvidia-smi`).
+4. Point `database_path` at videos with people (e.g. `/datasets/dataset/MSRVTT/videos/all`). `debug: True` only reads the first video.
+5. Run `python src/Database/face_index_main.py`. Saves `faces.npy` and `faces_meta.json` to `DB/faces/`.
+6. Run `python src/Database/face_test.py`. Saves some frames with the face boxes drawn to `DB/faces/check/`.
 
 ## Open questions for later
 
