@@ -81,17 +81,20 @@ def main():
     print(f"Device: {device}")
     print(f"GPU: {torch.cuda.get_device_name(device)}")
     model, cached_model = get_model()
-    cached_model = cached_model.to(device)
+    model.to(device)
 
     # Build the temporary frame database ONCE and share it between both splits.
     print("Building database")
     video_db = VideoDatabase(model_dim=model.image_dim, transform=model.preprocess)
     print("Built database")
+
     with open(config["dataset_path_to_training_split"], encoding="utf-8") as f:
         train_split = [line.strip() for line in f if line.strip()]
+
     print("Making train dataset")
     full_train_dataset = T2VRDataset(video_db, train_split)
     print("Making test dataset")
+
     num_validation = config["num_validation_videos"]
 
     train_dataset, validation_dataset = random_split(
@@ -109,9 +112,9 @@ def main():
         batch_size=config["grad_cache_total_bz"],
         shuffle=True,
         collate_fn=collate_t2vr,
-        num_workers=4,
-        prefetch_factor=4,
-        persistent_workers=True,
+        num_workers=1,
+        prefetch_factor=1,
+        persistent_workers=False,
         pin_memory=True,
         drop_last=True,
     )
@@ -120,15 +123,12 @@ def main():
         batch_size=config["batch_size"],
         shuffle=False,
         collate_fn=collate_t2vr,
-        num_workers=4,
+        num_workers=1,
+        prefetch_factor=1,
         pin_memory=device.type == "cuda",
-        persistent_workers=True,
-        prefetch_factor=4,
+        persistent_workers=False,
         drop_last=False,
     )
-
-    print(f"validation accuracy before training:")
-    test(validation_dataloader, model)
 
     optimizer_config = config["optimizer_config"]
     if optimizer_config["method"] != "AdamW":
@@ -207,11 +207,14 @@ def main():
         return F.cross_entropy(logits, targets) +  F.cross_entropy(logits.T, targets)
 
     gradient_cache = GradCache(
-    models=[cached_encoder],
-    chunk_sizes=config["batch_size"],
-    loss_fn=clip_loss,
-    fp16=False,  # BF16 autocast is handled inside our adapter.
-)
+        models=[cached_model],
+        chunk_sizes=config["batch_size"],
+        loss_fn=clip_loss,
+        fp16=False)
+
+    # clip4clip freezes the first linear layer, which for PE (should be abstracted) is the
+    # first convolutional layer
+    model.base_encoder_module.visual.conv1.requires_grad_(False)
 
     for epoch in range(epochs):
         epoch_start = time.perf_counter()
@@ -219,53 +222,32 @@ def main():
         loss_sum, videos_seen = 0.0, 0
 
         for batch_index, batch in enumerate(training_dataloader, start=1):
-            videos = batch["video"].to(device, non_blocking=True)
+            # Select captions ONCE, before GradCache's forward and replay passes.
+            captions = [random.choice(group) for group in batch["captions"]]
+            tokens = model.tokenizer(captions).to(device)
+
             optimizer.zero_grad(set_to_none=True)
-            outputs = model(videos, batch["captions"])
-            video_embeddings = outputs["video_embeddings"]  # [B,D]
-            text_embeddings = outputs["text_embeddings"]  # [M,D]
-            owners = outputs["caption_to_video"]  # [M]
 
-            # Reuse PE's learned temperature; each video was encoded only once.
-            scale = model.base_encoder_module.logit_scale.exp().clamp(max=100.0)
-            logits = scale * (video_embeddings @ text_embeddings.T)  # [B,M]
-            if config["one_caption_per_video"]:
-                # One caption per video, in matching order: ordinary symmetric CLIP CE.
-                targets = torch.arange(logits.shape[0], device=logits.device)
+            loss = gradient_cache(
+                {
+                    "videos": batch["video"],  # Keep the large video batch on CPU.
+                    "tokens": tokens,
+                }
+            )
 
-
-            else:
-                # All captions belonging to a video are positives.
-                positives = torch.arange(logits.shape[0], device=logits.device)[
-                    :, None
-                ].eq(owners[None, :])
-
-                log_probabilities = F.log_softmax(logits, dim=1)
-                video_to_text = -(
-                    (log_probabilities * positives).sum(dim=1) / positives.sum(dim=1)
-                ).mean()
-
-                text_to_video = F.cross_entropy(logits.T, owners)
-
-            loss = video_to_text + text_to_video
-
-            loss.backward()
             torch.nn.utils.clip_grad_norm_(
-                model.parameters(), config["gradient_clipping_global_norm"]
+                model.parameters(),
+                config["gradient_clipping_global_norm"],
             )
             optimizer.step()
             scheduler.step()
 
             batch_loss = loss.item()
-            loss_sum += batch_loss * len(videos)
-            videos_seen += len(videos)
+            num_videos = len(batch["video"])
+            loss_sum += batch_loss * num_videos
+            videos_seen += num_videos
 
-            if (
-                batch_index == 1
-                or batch_index % 10 == 0
-                or batch_index == len(training_dataloader)
-            ):
-
+            if (batch_index == 1 or batch_index % 10 == 0 or batch_index == len(training_dataloader)):
                 encoder_lr = optimizer.param_groups[0]["lr"]
                 model_lr = optimizer.param_groups[1]["lr"]
 
@@ -276,8 +258,7 @@ def main():
                     f"Avg loss: {loss_sum / videos_seen:.4f} | "
                     f"Encoder LR: {encoder_lr:.2e} | "
                     f"Model LR: {model_lr:.2e}",
-                    flush=True,
-                )
+                    flush=True)
 
         mean_loss = loss_sum / videos_seen
         metrics = test(validation_dataloader, model)
