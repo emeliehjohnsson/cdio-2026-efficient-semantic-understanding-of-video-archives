@@ -27,3 +27,4 @@ ruff
 pytest
 
 git+https://github.com/luyug/GradCache.git
+tqdm
