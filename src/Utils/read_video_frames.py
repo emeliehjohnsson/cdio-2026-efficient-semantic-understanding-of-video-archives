@@ -198,3 +198,65 @@ def read_frame_count(video_path):
         return None
     return count if count > 0 else None
 
+
+def read_sampled_video_frames(video_path, every_n, metadata=None, progress_bar=None):
+    """Yield (frame index, RGB PIL image) for frames 0, every_n, 2*every_n, ... at original size.
+
+    Like read_video_frames but the frames are not resized since face detection needs full sized frames.
+    Only every every_n-th frame is sent from ffmpeg (the others are filtered out).
+    Frame indexes are counted the same way as in read_video_frames so they should match the indexes in the database.
+    When a progress bar is given via tqdm it is updated per yielded frame.
+    """
+    if every_n < 1:
+        raise ValueError("every_n must be 1 or more")
+    if metadata is None:
+        metadata = read_video_metadata(video_path)
+    frame_size = metadata.frame_size_bytes
+
+    # ffmpeg filter that only keeps frames where frame number % every_n == 0.
+    # ffmpeg needs "\," so the comma isn't read as the start of a new filter.
+    # rf is raw f-string. Had problems with f"" since it deleted the \
+    keep_every_n_filter = rf"select=not(mod(n\,{every_n}))"
+
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-noautorotate", "-i", str(video_path), "-map", "0:v:0",
+        "-vf", keep_every_n_filter,
+        "-fps_mode", "passthrough", "-c:v", "rawvideo", "-pix_fmt", "rgb24",
+        "-f", "rawvideo", "pipe:1",
+    ]
+    # Inherit stderr so diagnostics cannot fill a second pipe and deadlock decoding.
+    process = subprocess.Popen(command, stdout=subprocess.PIPE)
+    try:
+        # Index of the frame in the original video (not in the sampled frames).
+        frame_index = 0
+        while True:
+            data = bytearray()
+            while len(data) < frame_size:
+                chunk = process.stdout.read(frame_size - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            if not data:
+                break
+            if len(data) != frame_size:
+                raise RuntimeError("FFmpeg returned an incomplete frame")
+            # No resize
+            frame = Image.frombytes("RGB", (metadata.width, metadata.height), bytes(data))
+            del data, chunk
+            if progress_bar is not None:
+                progress_bar.update(1)
+            yield frame_index, frame
+            del frame
+            # ffmpeg skips frames due to the sampling so track that.
+            frame_index += every_n
+
+        return_code = process.wait()
+        if return_code != 0:
+            raise subprocess.CalledProcessError(return_code, command)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.stdout.close()
+        process.wait()
+

@@ -33,4 +33,15 @@ config = {
             "pretrained_vision_weights": "/datasets/models/weights/PE-Core-T16-384.pt",
         },
     },
+    "face": {
+        "method": "insightface",  # Valid choices: placeholder, insightface
+        "insightface": {
+            "model_name": "buffalo_l",  # buffalo_l (good) or buffalo_s (cheap)
+            "model_dir": "/datasets/models/insightface",  # must contain models/<model_name>/*.onnx
+            "det_size": 640,
+            "ctx_id": 0,  # GPU index, -1 for CPU
+        },
+        "sample_every_n_frames": 25, # Match with the fps for the video for 1fps sampling
+        "output_dir": "/workspaces/app/DB/faces",
+    },
 }
