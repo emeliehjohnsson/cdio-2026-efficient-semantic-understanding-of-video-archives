@@ -22,10 +22,11 @@ from Utils.read_video_frames import read_video_frame_batches, read_video_metadat
 
 def __read_database__():
     database_path = config["json_database_path"]
-
+    assert os.path.isfile(database_path), f"Database file not found: {database_path}"
     with open(database_path, "r") as fp:
         data = json.load(fp)
 
+    assert len(data) > 0, f"Database is empty: {database_path}"
     return data
 
 
@@ -42,12 +43,14 @@ def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
 
 def main():
     dataset_path = config["database_path"]
+    assert os.path.isdir(dataset_path), f"Path to database not found: {dataset_path}"
     directory = os.fsencode(dataset_path)
 
-    query = input(f"{config['query_message']}: ")
+    query = input(f"{config["query_message"]}: ")
+    assert len(query) > 0, "Query must not be empty"
     print(f"your query: {query}")
-    textencoder = text_embed_init()
 
+    textencoder = text_embed_init()
     text_embedding = textencoder.encode_query(query)
 
     data = __read_database__()
@@ -62,6 +65,7 @@ def main():
     for file in data_dir:
 
         filename = os.fsdecode(file)
+        assert filename in data, f"{filename} was not found in the database"
 
         video_embedding = data[filename][1]
         video_embedding = np.asarray(
@@ -155,6 +159,7 @@ def __matched_frames__(dataset_path, data, ranked_matches, use_fine_search=False
 
         fps, width, height = metadata_cache[filename]
         start, stop = map(int, data[filename][0][scene_idx])
+        assert 0 <= start <= stop, f"{filename}: invalid scene bounds {start}-{stop}"
 
         if start < 0 or stop < start:
             raise ValueError(f"Invalid scene bounds for {filename}: {start}, {stop}")

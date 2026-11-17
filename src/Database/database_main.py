@@ -33,14 +33,21 @@ def __write_database__(database: dict):
 
 
 def __boundary_detection(frames: list[Image.Image], SBD_model: SBD) -> list[tuple[int, int]]:
+    assert len(frames) > 0, "No frames in frame"
     shot_index_list = SBD_model.SBD(frames)
     if config["do_semantic_scene_segmentation"]:
         scene_index_list = scene_segmentation(shot_index_list, frames)
-        return scene_index_list
-    return shot_index_list
+        result = scene_index_list
+    else:
+        result = shot_index_list
+
+    for start, stop in result:
+        assert 0 <= start < stop <= len(frames), (f"Invalid boundary ({start}, {stop}) for {len(frames)} frames")
+    return result
 
 def main():
     database_path = config["database_path"]
+    assert os.path.isdir(database_path), f"Path to database not found: {database_path}"
     directory = os.fsencode(database_path)
 
     np.random.seed(config["seed"])
@@ -76,6 +83,7 @@ def main():
                     boundaries = __boundary_detection(frames, SBD_model)
                     frame_bar.set_postfix(stage="embedding", scenes=len(scene_index_list) + len(boundaries))
                     embeddings = scene_embedding_model.encode_video(boundaries, frames)
+                    assert len(embeddings) == len(boundaries), (f"Embeddings and boundaries have different len")
                     # Modules use batch-local indexes; the database stores original indexes.
                     scene_index_list.extend(
                         (frame_start + start, frame_start + stop)
@@ -87,6 +95,7 @@ def main():
                     # Release this batch before the decoder builds the next one.
                     frames.clear()
         frame_bar.close()
+        assert len(scene_index_list) == len(scene_embeddings), f"Final check before storing"
         database[filename] = (scene_index_list, scene_embeddings)
         file_bar.update(1)
 
