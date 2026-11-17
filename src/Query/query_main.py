@@ -11,16 +11,27 @@ from text_embed import text_embed_init, TextEncoder
 from coarse_search import coarse_search
 from bisect import bisect_right
 from fine_search import fine_search
+import logging
 import math
 import tempfile
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+logger = logging.getLogger(__name__)
+
+
+logging.basicConfig(filename=config[" "],
+                     level=logging.INFO,
+                     format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
+                     filemode='w') # 'a' adds to file, 'w' overwrites
 
 from config import config
 from Utils.read_video_frames import read_video_frame_batches, read_video_metadata
 
 
 def __read_database__():
+    logger.info(f"Reading database from {config["json_database_path"]}")
+
     database_path = config["json_database_path"]
     assert os.path.isfile(database_path), f"Database file not found: {database_path}"
     with open(database_path, "r") as fp:
@@ -77,8 +88,10 @@ def main():
         end = start + len(video_embedding)
 
         if stacked_embeddings is None:
+            logger.info("stacked_embedding is None")
             stacked_embeddings = video_embedding
         else:
+            logger.info("stacked_embeddings are concatenated")
             stacked_embeddings = np.concatenate(
                 (stacked_embeddings, video_embedding), axis=0
             )
@@ -371,6 +384,7 @@ def __export_matches__(dataset_path, data, ranked_matches):
             # Kill before closing the pipe on failure, avoiding a blocked
             # flush if the encoder is no longer consuming input.
             if process.poll() is None:
+                logger.info("process.poll() is None")
                 process.kill()
             try:
                 if not process.stdin.closed:

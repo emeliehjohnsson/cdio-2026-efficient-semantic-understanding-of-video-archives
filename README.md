@@ -61,7 +61,6 @@ precision, recall and `F1 = 2 * P * R / (P + R)`; zero denominators yield zero.
 The script prints precision, recall and F1 at a fixed ±1-frame matching tolerance.
 Each video is decoded once and the existing SBD function runs once per batch.
 
-
 ## Getting started
 
 To make it easy for you to get started with GitLab, here's a list of recommended next steps.
