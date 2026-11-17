@@ -6,6 +6,7 @@ DB
 __pycache__
 .DS_Store
 *.mp4
+*.log
 BBC
 config.py
 *.npy

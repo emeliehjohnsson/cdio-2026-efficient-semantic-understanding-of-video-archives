@@ -9,7 +9,11 @@ from PIL import Image
 from scenedetect import ContentDetector, FrameTimecode
 import cv2
 import numpy as np
+import logging
 from tqdm import tqdm
+from time import perf_counter
+
+logger = logging.getLogger(__name__)
 
 
 class SBD(ABC):
@@ -32,8 +36,11 @@ class NaiveSBD(SBD):
             - list of tuples containing start and end frame of shots.
 
         """
+        n = len(frames)
+        assert n > 0, "naive SBD received an empty frame list"
         shots = [(start, min(start + 29, len(frames) - 1))
                 for start in range(0, len(frames), 30)]
+        logger.debug("Naive SBD: %d frames split into %d shots of up to 30 frames", len(frames), len(shots))
 
         return shots
 
@@ -55,6 +62,7 @@ class PysceneSBD(SBD):
         """
 
         if not frames:
+            logger.warning("Func pyscene received no frames, return empty shots")
             return []
 
         # Each batch restarts frame indexes at zero, so detector state must restart too.
@@ -81,17 +89,22 @@ class PysceneSBD(SBD):
             tqdm.write(f"cuts = {cuts}")
 
         cut_indices = sorted({cut.get_frames() for cut in cuts if 0 < cut.get_frames() < len(frames)})
+        assert all(isinstance(c, int) for c in cut_indices), "Cut indices must be ints"
 
         boundaries = [0, *cut_indices, len(frames)]
 
         ret = [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
+        logger.info("Pyscene: %d shots, shot length: min:%d mean:%.1f max:%d frames", len(ret), min(lengths), np.mean(lengths), max(lengths))
 
         return ret
 
 def SBD_init() -> SBD:
     if config["SBD"]["method"] == "placeholder":
         SBD_model = NaiveSBD()
+        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
         return SBD_model
     else:
         SBD_model = PysceneSBD()
+        logger.warning("Unknown SBD method %r, using pyscene instead", method)
+        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
         return SBD_model

@@ -35,7 +35,7 @@ For a `workflow::to-do` issue:
    git push -u origin 123-jpg-to-png
    ```
 
-3. Open a **draft merge request** targeting `main` immediately. Include `Closes #123` in its description.
+3. Open gitlab and look under merge requests. Push **create merge request** targeting `main` immediately. Include `Closes #123` in its description.
 
 4. Move the issue from `workflow::to-do` to `workflow::doing` on the GitLab issue board.
 
