@@ -13,7 +13,21 @@ import json
 from SBD.SBD import SBD_init, SBD
 from scene_segmentation import scene_segmentation
 from embed_scene import embed_scene_init, VideoEncoder
+from Utils.read_video_frames import read_video_frame_batches
+import logging
 from Utils.read_video_frames import read_video_frame_batches, read_frame_count
+import time
+from time import perf_counter
+
+logger = logging.getLogger(__name__)
+
+
+logging.basicConfig(filename=config[" "],
+                     level=logging.INFO,
+                     format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
+                     filemode='w') # 'a' adds to file, 'w' overwrites
+
+
 
 def __init_database_element__():
     element = np.empty(1)
@@ -27,20 +41,41 @@ def __write_database__(database: dict):
         if isinstance(value, np.generic):
             return value.item()
         raise TypeError(f"Cannot serialize {type(value).__name__}")
-
-    with open(config["json_database_path"], "w", encoding="utf-8") as fp:
-        json.dump(database, fp, default=serialize_numpy)
-
+    
+    path= config["json_database_path"] # ok? 
+    
+    logger.info("Writing database to %s (%d entries)", path, len(database))
+    try:
+        with open(path, "w", encoding="utf-8") as fp:
+            json.dump(database, fp, default=serialize_numpy)
+    except (TypeError, OSError):
+        logger.exception("Failed to write database to %s", path)
+        raise
+    logger.info("Wrote database to %s", path)
 
 def __boundary_detection(frames: list[Image.Image], SBD_model: SBD) -> list[tuple[int, int]]:
+    assert len(frames) > 0, "No frames in frame"
+    start = time.perf_counter()
+    shot_index_list = SBD(frames, config["SBD"]["method"])
+    logger.info("SBD found %d shots in %.1fs", len(shot_index_list), perf_counter() - start)
     shot_index_list = SBD_model.SBD(frames)
     if config["do_semantic_scene_segmentation"]:
         scene_index_list = scene_segmentation(shot_index_list, frames)
-        return scene_index_list
-    return shot_index_list
+        result = scene_index_list
+    else:
+        result = shot_index_list
+
+    for start, stop in result:
+        assert 0 <= start < stop <= len(frames), (f"Invalid boundary ({start}, {stop}) for {len(frames)} frames")
+    return result
 
 def main():
+    param = {"data_dir": Path(Path.cwd()), "seed": config["seed"]} # path to current folder
+    start = time.perf_counter()
+    logger.info("Run started with config: %s", param)
+
     database_path = config["database_path"]
+    assert os.path.isdir(database_path), f"Path to database not found: {database_path}"
     directory = os.fsencode(database_path)
 
     np.random.seed(config["seed"])
@@ -76,6 +111,7 @@ def main():
                     boundaries = __boundary_detection(frames, SBD_model)
                     frame_bar.set_postfix(stage="embedding", scenes=len(scene_index_list) + len(boundaries))
                     embeddings = scene_embedding_model.encode_video(boundaries, frames)
+                    assert len(embeddings) == len(boundaries), (f"Embeddings and boundaries have different len")
                     # Modules use batch-local indexes; the database stores original indexes.
                     scene_index_list.extend(
                         (frame_start + start, frame_start + stop)
@@ -87,11 +123,15 @@ def main():
                     # Release this batch before the decoder builds the next one.
                     frames.clear()
         frame_bar.close()
+        assert len(scene_index_list) == len(scene_embeddings), f"Final check before storing"
         database[filename] = (scene_index_list, scene_embeddings)
         file_bar.update(1)
 
     file_bar.close()
     __write_database__(database)
+
+    logger.info("Run finished in %.1fs",
+                time.perf_counter() - start)
 
     return
 

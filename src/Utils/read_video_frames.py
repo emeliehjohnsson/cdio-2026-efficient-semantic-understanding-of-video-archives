@@ -11,6 +11,12 @@ import cv2
 import numpy as np
 from PIL import Image
 
+import logging
+import time
+from time import perf_counter
+
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class VideoMetadata:
@@ -121,15 +127,18 @@ def read_video_frames(video_path, metadata=None):
     ]
     # Inherit stderr so diagnostics cannot fill a second pipe and deadlock decoding.
     process = subprocess.Popen(command, stdout=subprocess.PIPE)
+    logger.info("Starting command: %s", command)
     try:
         while True:
             data = bytearray()
             while len(data) < frame_size:
                 chunk = process.stdout.read(frame_size - len(data))
                 if not chunk:
+                    logger.debug("Chunk not found: %s", chunk)
                     break
                 data.extend(chunk)
             if not data:
+                logger.debug("Data not found: %s", data)
                 break
             if len(data) != frame_size:
                 raise RuntimeError("FFmpeg returned an incomplete frame")
@@ -156,6 +165,7 @@ def read_video_frames(video_path, metadata=None):
             process.kill()
         process.stdout.close()
         process.wait()
+        logger.info("Command succeeded: %s", command)
 
 
 def read_video_frame_batches(video_path, ram_gb, metadata=None, progress_bar=None):
