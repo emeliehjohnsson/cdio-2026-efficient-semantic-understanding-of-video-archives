@@ -32,6 +32,8 @@ class NaiveSBD(SBD):
             - list of tuples containing start and end frame of shots.
 
         """
+        n = len(frames)
+        assert n > 0, "naive SBD received an empty frame list"
         shots = [(start, min(start + 29, len(frames) - 1))
                 for start in range(0, len(frames), 30)]
 
@@ -81,6 +83,7 @@ class PysceneSBD(SBD):
             tqdm.write(f"cuts = {cuts}")
 
         cut_indices = sorted({cut.get_frames() for cut in cuts if 0 < cut.get_frames() < len(frames)})
+        assert all(isinstance(c, int) for c in cut_indices), "Cut indices must be ints"
 
         boundaries = [0, *cut_indices, len(frames)]
 
