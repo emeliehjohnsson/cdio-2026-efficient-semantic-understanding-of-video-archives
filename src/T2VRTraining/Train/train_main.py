@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 import csv
+import logging
 import time
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
@@ -18,6 +19,8 @@ import math
 import random
 
 from grad_cache import GradCache
+
+logger = logging.getLogger(__name__)
 
 
 @torch.inference_mode()
@@ -61,11 +64,12 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
                 hits[k] += correct.sum().item()
 
         metrics = {f"R{k}": 100.0 * count / num_videos for k, count in hits.items()}
-        print(
-            f"Test ({num_videos} videos): "
-            f"R@1={metrics['R1']:.2f}%  "
-            f"R@5={metrics['R5']:.2f}%  "
-            f"R@10={metrics['R10']:.2f}%"
+        logger.info(
+            "Validation (%d videos): R@1=%.2f%%  R@5=%.2f%%  R@10=%.2f%%",
+            num_videos,
+            metrics["R1"],
+            metrics["R5"],
+            metrics["R10"],
         )
         return metrics
     finally:
@@ -73,27 +77,34 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
 
 
 def main():
+    gpu = config["gpu"]
+    logging.basicConfig(
+        filename=config.get("train_log_path", f"gpu_{gpu}_train.log"),
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
+        filemode="w",
+    )
     run_start = time.perf_counter()
+    logger.info("Training run started with config: %s", config)
     random.seed(config["seed"])
 
-    gpu = config["gpu"]
     device = torch.device(f"cuda:{gpu}")
-    print(f"Device: {device}")
-    print(f"GPU: {torch.cuda.get_device_name(device)}")
+    logger.info("Device: %s; GPU: %s", device, torch.cuda.get_device_name(device))
     model, cached_model = get_model()
     model.to(device)
 
     # Build the temporary frame database ONCE and share it between both splits.
-    print("Building database")
+    logger.info("Loading or building video database: %s", config["npy_database_path"])
     video_db = VideoDatabase(model_dim=model.image_dim, transform=model.preprocess)
-    print("Built database")
+    logger.info("Video database ready")
 
+    logger.info("Reading training split from %s", config["dataset_path_to_training_split"])
     with open(config["dataset_path_to_training_split"], encoding="utf-8") as f:
         train_split = [line.strip() for line in f if line.strip()]
 
-    print("Making train dataset")
+    logger.info("Creating training dataset")
     full_train_dataset = T2VRDataset(video_db, train_split)
-    print("Making test dataset")
+    logger.info("Splitting training dataset into training and validation subsets")
 
     num_validation = config["num_validation_videos"]
 
@@ -106,7 +117,10 @@ def main():
         generator=torch.Generator().manual_seed(config.get("seed", config["seed"])),
     )
 
-    print("creating dataloaders")
+    logger.info(
+        "Creating dataloaders: %d training videos, %d validation videos",
+        len(train_dataset), len(validation_dataset),
+    )
     training_dataloader = DataLoader(
         train_dataset,
         batch_size=config["grad_cache_total_bz"],
@@ -193,6 +207,7 @@ def main():
     # Starts a new log for this run.
     with open(f"gpu_{gpu}_log.txt", "w", newline="", encoding="utf-8") as f:
         csv.DictWriter(f, fieldnames=log_fields).writeheader()
+    logger.info("Writing epoch metrics to gpu_%s_log.txt", gpu)
 
     best_r1 = float("-inf")
 
@@ -251,14 +266,18 @@ def main():
                 encoder_lr = optimizer.param_groups[0]["lr"]
                 model_lr = optimizer.param_groups[1]["lr"]
 
-                print(
-                    f"Epoch {epoch + 1}/{epochs} | "
-                    f"Batch {batch_index}/{len(training_dataloader)} | "
-                    f"Loss: {batch_loss:.4f} | "
-                    f"Avg loss: {loss_sum / videos_seen:.4f} | "
-                    f"Encoder LR: {encoder_lr:.2e} | "
-                    f"Model LR: {model_lr:.2e}",
-                    flush=True)
+                logger.info(
+                    "Epoch %d/%d | Batch %d/%d | Loss: %.4f | Avg loss: %.4f | "
+                    "Encoder LR: %.2e | Model LR: %.2e",
+                    epoch + 1,
+                    epochs,
+                    batch_index,
+                    len(training_dataloader),
+                    batch_loss,
+                    loss_sum / videos_seen,
+                    encoder_lr,
+                    model_lr,
+                )
 
         mean_loss = loss_sum / videos_seen
         metrics = test(validation_dataloader, model)
@@ -266,18 +285,24 @@ def main():
         if metrics["R1"] > best_r1:
             best_r1 = metrics["R1"]
 
+            checkpoint_path = (
+                Path(config["save_path_checkpoints"])
+                / f"gpu_{gpu}_{config['checkpoint_name']}.pt"
+            )
+            logger.info("Saving checkpoint to %s", checkpoint_path)
             torch.save(
                 {
                     "epoch": epoch + 1,
                     "model_state_dict": model.state_dict(),
                     "validation_metrics": metrics,
                 },
-                f"{config['save_path_checkpoints']}gpu_{gpu}_{config['checkpoint_name']}.pt",
+                checkpoint_path,
             )
 
-            print(
-                f"Saved checkpoint: validation R@1={best_r1:.2f}%",
-                flush=True,
+            logger.info(
+                "Saved checkpoint to %s: validation R@1=%.2f%%",
+                checkpoint_path,
+                best_r1,
             )
 
         now = time.perf_counter()
@@ -298,17 +323,24 @@ def main():
                 }
             )
 
-        print(
-            f"Epoch {epoch + 1}/{epochs} | "
-            f"Mean loss: {mean_loss:.4f} | "
-            f"Validation R@1: {metrics['R1']:.2f}% | "
-            f"Epoch time: {epoch_seconds / 60:.1f} min | "
-            f"Elapsed: {elapsed_seconds / 60:.1f} min",
-            flush=True,
+        logger.info(
+            "Epoch %d/%d | Mean loss: %.4f | Validation R@1: %.2f%% | "
+            "Epoch time: %.1f min | Elapsed: %.1f min",
+            epoch + 1,
+            epochs,
+            mean_loss,
+            metrics["R1"],
+            epoch_seconds / 60,
+            elapsed_seconds / 60,
         )
 
     video_db.close()
+    logger.info("Training run finished in %.1fs", time.perf_counter() - run_start)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        logger.exception("Training run failed")
+        raise

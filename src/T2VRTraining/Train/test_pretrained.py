@@ -1,5 +1,7 @@
 import sys
+import logging
 from pathlib import Path
+import time
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -7,12 +9,13 @@ from config import config
 from torch.utils.data import DataLoader, random_split
 from torch.nn import functional as F
 
-from Utils.dataloading import load_split
 from Utils.T2VRdataset import VideoDatabase, T2VRDataset, collate_t2vr
 from Utils.modelloading import get_model
 import torch
 import random
-import math
+
+logger = logging.getLogger(__name__)
+
 
 @torch.inference_mode()
 def test(dataloader: DataLoader, model: torch.nn.Module, print_every=10) -> dict[str, float]:
@@ -24,6 +27,9 @@ def test(dataloader: DataLoader, model: torch.nn.Module, print_every=10) -> dict
     """
     if dataloader.drop_last:
         raise ValueError("Test DataLoader must use drop_last=False")
+    assert isinstance(print_every, int) and print_every > 0, (
+        "print_every must be a positive integer"
+    )
     device = next(model.parameters()).device
     was_training = model.training
     model.eval()
@@ -32,6 +38,11 @@ def test(dataloader: DataLoader, model: torch.nn.Module, print_every=10) -> dict
     videos_processed = 0
     try:
         for batch_index, batch in enumerate(dataloader, start=1):
+            batch_size = len(batch["video"])
+            assert batch_size > 0, "Evaluation batch must contain at least one video"
+            assert len(batch["captions"]) == batch_size, (
+                "Expected one caption group per video"
+            )
             if any(not captions for captions in batch["captions"]):
                 raise ValueError("Every test video must have a caption")
 
@@ -42,13 +53,23 @@ def test(dataloader: DataLoader, model: torch.nn.Module, print_every=10) -> dict
             )
             video_batches.append(outputs["video_embeddings"].float().cpu())
             text_batches.append(outputs["text_embeddings"].float().cpu())
-            videos_processed += len(batch["video"])
+            video_embeddings, text_embeddings = video_batches[-1], text_batches[-1]
+            assert video_embeddings.ndim == 2, "Expected video embeddings shaped [B,D]"
+            assert text_embeddings.shape == video_embeddings.shape, (
+                "Text and video embedding shapes must match"
+            )
+            assert video_embeddings.shape[0] == batch_size, (
+                "Expected one embedding per video"
+            )
+            assert video_embeddings.shape[1] > 0, "Embedding dimension must be positive"
+            videos_processed += batch_size
 
             if batch_index % print_every == 0 or batch_index == num_batches:
-                print(
-                    f"Evaluation: batch {batch_index}/{num_batches} | "
-                    f"Videos encoded: {videos_processed}",
-                    flush=True,
+                logger.info(
+                    "Evaluation: batch %d/%d | Videos encoded: %d",
+                    batch_index,
+                    num_batches,
+                    videos_processed,
                 )
 
         if not video_batches:
@@ -56,6 +77,12 @@ def test(dataloader: DataLoader, model: torch.nn.Module, print_every=10) -> dict
         videos = F.normalize(torch.cat(video_batches), dim=-1)
         texts = F.normalize(torch.cat(text_batches), dim=-1)
         num_videos = videos.shape[0]
+        assert num_videos == videos_processed, (
+            "Encoded video count does not match processed video count"
+        )
+        assert texts.shape == videos.shape, (
+            "Expected one text embedding per video with matching dimensions"
+        )
         hits = {1: 0, 5: 0, 10: 0}
 
         # Row j of texts matches row j of videos, regardless of loader order.
@@ -69,49 +96,78 @@ def test(dataloader: DataLoader, model: torch.nn.Module, print_every=10) -> dict
                 hits[k] += correct.sum().item()
 
         metrics = {f"R{k}": 100.0 * count / num_videos for k, count in hits.items()}
-        print(
-            f"Test ({num_videos} videos): "
-            f"R@1={metrics['R1']:.2f}%  "
-            f"R@5={metrics['R5']:.2f}%  "
-            f"R@10={metrics['R10']:.2f}%"
+        logger.info(
+            "Test (%d videos): R@1=%.2f%%  R@5=%.2f%%  R@10=%.2f%%",
+            num_videos,
+            metrics["R1"],
+            metrics["R5"],
+            metrics["R10"],
         )
         return metrics
     finally:
         model.train(was_training)
 
+
 def main():
+    logging.basicConfig(
+        filename=config.get("test_log_path", "test_pretrained.log"),
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
+        filemode="w",
+    )
+    run_start = time.perf_counter()
+    logger.info("Evaluation run started with config: %s", config)
     random.seed(config["seed"])
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    logger.info("Device: %s", device)
 
-    model = get_model()
+    checkpoint_path = (
+        Path(config["save_path_checkpoints"])
+        / f"gpu_{config['gpu']}_{config['checkpoint_name']}.pt"
+    )
+    assert checkpoint_path.is_file(), f"Checkpoint not found: {checkpoint_path}"
+    split_path = Path(config["dataset_path_to_training_split"])
+    assert split_path.is_file(), f"Training split not found: {split_path}"
+    assert config["batch_size"] > 0, "batch_size must be positive"
 
+    model, _ = get_model()
+
+    logger.info("Loading checkpoint from %s", checkpoint_path)
     checkpoint = torch.load(
-        "one_cap_best_model.pt",
+        checkpoint_path,
         map_location="cpu",
         weights_only=True,
     )
+    assert "model_state_dict" in checkpoint, "Checkpoint is missing model_state_dict"
+    assert "epoch" in checkpoint, "Checkpoint is missing epoch"
+    assert "validation_metrics" in checkpoint, "Checkpoint is missing validation_metrics"
 
     model.load_state_dict(checkpoint["model_state_dict"])
 
     model = model.to(device)
     model.eval()
 
-    print(f"Loaded checkpoint from epoch {checkpoint['epoch']}")
-    print(checkpoint["validation_metrics"])
+    logger.info("Loaded checkpoint from epoch %s", checkpoint["epoch"])
+    logger.info("Checkpoint validation metrics: %s", checkpoint["validation_metrics"])
 
     # Build the temporary frame database ONCE and share it between both splits.
-    print("Building database")
+    logger.info("Loading or building video database: %s", config["npy_database_path"])
     video_db = VideoDatabase(model_dim=model.image_dim, transform=model.preprocess)
-    print("Built database")
-    with open(config["dataset_path_to_training_split"], encoding="utf-8") as f:
+    logger.info("Video database ready")
+    logger.info("Reading training split from %s", split_path)
+    with open(split_path, encoding="utf-8") as f:
         train_split = [line.strip() for line in f if line.strip()]
-    print("Making train dataset")
+    assert train_split, f"Training split is empty: {split_path}"
+    logger.info("Creating dataset from training split")
     full_train_dataset = T2VRDataset(video_db, train_split)
-    print("Making test dataset, for now test dataset == validation dataset")
+    logger.info("Using the validation subset of the training split for evaluation")
     num_validation = config["num_validation_videos"]
+    assert isinstance(num_validation, int) and 0 < num_validation <= len(full_train_dataset), (
+        f"num_validation_videos must be between 1 and {len(full_train_dataset)}"
+    )
 
-    train_dataset, validation_dataset = random_split(
+    _, validation_dataset = random_split(
         full_train_dataset,
         [
             len(full_train_dataset) - num_validation,
@@ -120,16 +176,7 @@ def main():
         generator=torch.Generator().manual_seed(config.get("seed", config["seed"])),
     )
 
-    print("creating dataloaders")
-    training_dataloader = DataLoader(
-        train_dataset,
-        batch_size=config["batch_size"],
-        shuffle=True,
-        collate_fn=collate_t2vr,
-        num_workers=0,
-        pin_memory=device.type == "cuda",
-        drop_last=True,
-    )
+    logger.info("Creating evaluation dataloader: %d videos", len(validation_dataset))
     validation_dataloader = DataLoader(
         validation_dataset,
         batch_size=config["batch_size"],
@@ -139,7 +186,16 @@ def main():
         pin_memory=device.type == "cuda",
         drop_last=False,
     )
-    test(validation_dataloader, model)
+    try:
+        test(validation_dataloader, model)
+    finally:
+        video_db.close()
+    logger.info("Evaluation run finished in %.1fs", time.perf_counter() - run_start)
+
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        logger.exception("Evaluation run failed")
+        raise
