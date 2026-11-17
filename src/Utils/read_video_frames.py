@@ -202,10 +202,7 @@ def read_frame_count(video_path):
 def read_sampled_video_frames(video_path, every_n, metadata=None, progress_bar=None):
     """Yield (frame index, RGB PIL image) for frames 0, every_n, 2*every_n, ... at original size.
 
-    Like read_video_frames but the frames are not resized since face detection needs full sized frames.
-    Only every every_n-th frame is sent from ffmpeg (the others are filtered out).
     Frame indexes are counted the same way as in read_video_frames so they should match the indexes in the database.
-    When a progress bar is given via tqdm it is updated per yielded frame.
     """
     if every_n < 1:
         raise ValueError("every_n must be 1 or more")
@@ -213,9 +210,7 @@ def read_sampled_video_frames(video_path, every_n, metadata=None, progress_bar=N
         metadata = read_video_metadata(video_path)
     frame_size = metadata.frame_size_bytes
 
-    # ffmpeg filter that only keeps frames where frame number % every_n == 0.
     # ffmpeg needs "\," so the comma isn't read as the start of a new filter.
-    # rf is raw f-string. Had problems with f"" since it deleted the \
     keep_every_n_filter = rf"select=not(mod(n\,{every_n}))"
 
     command = [
@@ -241,14 +236,13 @@ def read_sampled_video_frames(video_path, every_n, metadata=None, progress_bar=N
                 break
             if len(data) != frame_size:
                 raise RuntimeError("FFmpeg returned an incomplete frame")
-            # No resize
             frame = Image.frombytes("RGB", (metadata.width, metadata.height), bytes(data))
             del data, chunk
             if progress_bar is not None:
                 progress_bar.update(1)
             yield frame_index, frame
             del frame
-            # ffmpeg skips frames due to the sampling so track that.
+            # ffmpeg skips frames due to the sampling, so step by every_n
             frame_index += every_n
 
         return_code = process.wait()

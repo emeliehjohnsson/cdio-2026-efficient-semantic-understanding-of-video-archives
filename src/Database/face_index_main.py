@@ -1,11 +1,4 @@
-"""
-Dtect faces in the videos and save one embedding per face.
-
-Reads every sample_every_n_frames-th frame at full resolution and then runs the face model and saves:
-    - faces.npy        (#of_faces, embedding_length) float32
-    - faces_meta.json  list of #of_faces dicts: {"video", "frame_idx", "bbox", "det_score"}
-Matching against people and linking to shots havent been implemented (later TODO)
-"""
+"""Detects faces in every n-th frame and saves faces.npy + faces_meta.json. TODO: filter small/uncertain faces and link faces to shots."""
 
 from pathlib import Path
 import sys
@@ -25,16 +18,12 @@ from Utils.read_video_frames import read_sampled_video_frames, read_frame_count
 
 
 def __write_face_database__(embeddings: list[np.ndarray], metadata: list[dict], embedding_length: int):
-    """
-    Outputs shape (0, embedding_length) if no faces were found
-    """
     assert len(embeddings) == len(metadata)
 
     output_dir = Path(config["face"]["output_dir"])
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Stack the list into one (#of_faces, embedding_length) matrix.
-    # reshape makes (0, embedding_length) instead of (0,).
+    # reshape so no faces gives (0, 512) and not (0,)
     matrix = np.asarray(embeddings, dtype=np.float32).reshape(-1, embedding_length)
     np.save(output_dir / "faces.npy", matrix)
     with open(output_dir / "faces_meta.json", "w", encoding="utf-8") as fp:
@@ -64,7 +53,6 @@ def main():
 
         video_path = os.path.join(database_path, filename)
 
-        # The bar counts sampled frames, therefore total = frame_count / every_n.
         frame_count = read_frame_count(video_path)
         if frame_count is None:
             sampled_count = None

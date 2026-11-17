@@ -1,7 +1,4 @@
-"""Testing tool to check the output of face_index_main.py.
-
-Draws the saved face boxes on some of the sampled frames and saves them as PNGs.
-"""
+"""Draws the saved face boxes on some frames. Easy test for checking face_index_main.py results by eye."""
 
 from pathlib import Path
 import sys
