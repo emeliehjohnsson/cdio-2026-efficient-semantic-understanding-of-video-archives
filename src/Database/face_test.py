@@ -23,6 +23,7 @@ OUTPUT_DIR = Path(config["face"]["output_dir"]) / "check"
 
 def __read_face_database__():
     face_dir = Path(config["face"]["output_dir"])
+    assert (face_dir / "faces.npy").is_file(), f"No faces.npy in {face_dir}, run face_index_main.py first"
     embeddings = np.load(face_dir / "faces.npy")
     with open(face_dir / "faces_meta.json", "r", encoding="utf-8") as fp:
         metadata = json.load(fp)

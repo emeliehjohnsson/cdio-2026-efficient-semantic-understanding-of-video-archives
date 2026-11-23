@@ -232,6 +232,7 @@ def read_sampled_video_frames(video_path, every_n, metadata=None, progress_bar=N
     ]
     # Inherit stderr so diagnostics cannot fill a second pipe and deadlock decoding.
     process = subprocess.Popen(command, stdout=subprocess.PIPE)
+    logger.info("Starting command: %s", command)
     try:
         # Index of the frame in the original video (not in the sampled frames).
         frame_index = 0
@@ -258,6 +259,7 @@ def read_sampled_video_frames(video_path, every_n, metadata=None, progress_bar=N
         return_code = process.wait()
         if return_code != 0:
             raise subprocess.CalledProcessError(return_code, command)
+        logger.info("Command succeeded: %s", command)
     finally:
         if process.poll() is None:
             process.kill()
