@@ -10,6 +10,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 from config import config
 
 sys.path.append(str(config["model_dir"]))
+sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 import core.vision_encoder.pe as pe
 import core.vision_encoder.transforms as transforms
@@ -61,9 +62,7 @@ class Clip4ClipVideoEncoder(VideoEncoder):
                 assert batch.shape[0] == len(indices), "Batch size does not match sampled frames"
 
 
-                frame_features = self.model.encode_image(
-                    batch, normalize=True
-                ).float()
+                frame_features = self.model.encode_image(batch, normalize=True).float()
 
                 # CLIP4Clip-style pooling: normalize frames, average,
                 # then normalize the resulting segment embedding.
