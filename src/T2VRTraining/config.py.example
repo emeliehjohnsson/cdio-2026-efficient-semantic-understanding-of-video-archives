@@ -1,0 +1,68 @@
+# This config assumes the code is run in a docker image on Nikola.
+
+dataset_name = "MSRVTT"
+dataset_base_path = f"/datasets/dataset/{dataset_name}"
+max_frames_per_clip = 8
+image_size = 224
+
+config = {
+    "dataset_path_to_training_split": f"{dataset_base_path}/structured-symlinks/train_list_jsfusion.txt",
+    "dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/val_list_jsfusion.txt",
+
+    # ugly but works
+    "npy_database_path": f"/decoded_frames/{dataset_name}/maxframes_{max_frames_per_clip}_{image_size}_decoded_videos.npy",
+    "dataset_path_to_annotations": f"{dataset_base_path}/annotation/MSR_VTT.json",
+
+    "dataset_path_to_videos": f"{dataset_base_path}/videos/all",
+
+    "save_path_checkpoints": "/our_checkpoints/T2VR",
+    "checkpoint_name": "meanpool_finetune_10_epochs_B_PE",
+
+    "model": "PE",  # valid choices: PE
+    "PE": {
+        "model_name": "PE-Core-B16-224",
+    },
+
+    "seed": 67,
+
+    "model_dir": "/datasets/models/perception_models/",
+    "path_to_pretrained_encoder_weights": "/datasets/models/weights/PE-Core-B16-224.pt",  # vision and image encoder in one .pt is standard
+
+    "video_encoding_architecture": "clip4clip",
+    "clip4clip_settings": {
+        "pooling_method": "meanpool"  # valid choices: seqTransf, meanpool
+    },
+
+    "num_threads_database_build": 12,  # set to (logical) num_cores / 2
+    "num_validation_videos": 1000,
+    "max_frames_per_clip": 8,
+
+    "batch_size": 4,
+    "grad_cache_total_bz": 128,
+
+    "epochs": 10,
+    "gpu": 1,  # which gpu to run training on
+    "gradient_clipping_global_norm": 1.0,  # normalize all gradients so the global euclidian length is 1.0
+
+    "optimizer_config": {
+        "method": "AdamW",
+        "AdamW_settings": {"Beta1": 0.9, "Beta2": 0.98, "Epsilon": 1e-6},
+    },
+
+    "learning_rate_scheduler": {
+        "warmup_scheduler": "linear",
+        "decay_scheduler": "cosine",
+        "linear_warmup_settings": {
+            "num_steps_in_pct_optimizer_steps": 0.1,
+            "rate": 0.01,
+        },
+    },
+
+    "learning_rate": {
+        "pretrained_encoder_lr": 1e-6,  # low learning rate for encoders, since they are pretrained
+        "model_weights_lr": 1e-4,  # if the architecture has any learned parameters
+        "weight_decay": 1e-2,
+    },
+
+   "one_caption_per_video": True,
+}

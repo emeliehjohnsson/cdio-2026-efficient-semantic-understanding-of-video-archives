@@ -41,7 +41,7 @@ def __write_database__(database: dict):
         if isinstance(value, np.generic):
             return value.item()
         raise TypeError(f"Cannot serialize {type(value).__name__}")
-    
+
     path= config["json_database_path"] # ok? 
     
     logger.info("Writing database to %s (%d entries)", path, len(database))

@@ -13,4 +13,6 @@ timm
 huggingface-hub
 ftfy
 regex
+
+git+https://github.com/luyug/GradCache.git
 tqdm
