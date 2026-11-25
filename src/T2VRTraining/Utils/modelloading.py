@@ -111,9 +111,7 @@ class Clip4Clip(torch.nn.Module):
 
         images = x.reshape(batch_size * num_frames, channels, height, width)
         frame_features = self.base_encoder_module.encode_image(images)
-        frame_features = frame_features.reshape(
-            batch_size, num_frames, self.embedding_dim
-        )
+        frame_features = frame_features.reshape(batch_size, num_frames, self.embedding_dim)
 
         if config["clip4clip_settings"]["pooling_method"] == "seqtransf":
             frame_features = frame_features.to(

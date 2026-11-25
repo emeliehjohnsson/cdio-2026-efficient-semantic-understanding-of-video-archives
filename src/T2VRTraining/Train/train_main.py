@@ -20,7 +20,17 @@ import random
 
 from grad_cache import GradCache
 
+import logging
+import time
+from time import perf_counter
+
 logger = logging.getLogger(__name__)
+
+
+logging.basicConfig(filename=config[" "],
+                     level=logging.INFO, format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
+                     filemode='w') # 'a' adds to file, 'w' overwrites
+
 
 
 @torch.inference_mode()
@@ -78,12 +88,12 @@ def test(dataloader: DataLoader, model: torch.nn.Module) -> dict[str, float]:
 
 def main():
     gpu = config["gpu"]
-    logging.basicConfig(
-        filename=config.get("train_log_path", f"gpu_{gpu}_train.log"),
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
-        filemode="w",
-    )
+    assert(config["grad_cache_global_bz"] > config["batch_size"])
+    #seed must always be 67 for consistency between all tests / runs
+    assert(config["seed"] == 67)
+
+    logger.info("Training run started with config: %s", config)
+
     run_start = time.perf_counter()
     logger.info("Training run started with config: %s", config)
     random.seed(config["seed"])
@@ -107,6 +117,8 @@ def main():
     logger.info("Splitting training dataset into training and validation subsets")
 
     num_validation = config["num_validation_videos"]
+
+    assert(num_validation < len(train_split))
 
     train_dataset, validation_dataset = random_split(
         full_train_dataset,
@@ -132,6 +144,7 @@ def main():
         pin_memory=True,
         drop_last=True,
     )
+
     validation_dataloader = DataLoader(
         validation_dataset,
         batch_size=config["batch_size"],
@@ -145,18 +158,17 @@ def main():
     )
 
     optimizer_config = config["optimizer_config"]
-    if optimizer_config["method"] != "AdamW":
-        raise ValueError("This loop implements AdamW")
+
+    assert(optimizer_config["method" == "AdamW"])
+
     adam = optimizer_config["AdamW_settings"]
+
     lr_config = config["learning_rate"]
 
     encoder_ids = {id(p) for p in model.base_encoder_module.parameters()}
-    encoder_params = [
-        p for p in model.parameters() if p.requires_grad and id(p) in encoder_ids
-    ]
-    new_params = [
-        p for p in model.parameters() if p.requires_grad and id(p) not in encoder_ids
-    ]
+    encoder_params = [p for p in model.parameters() if p.requires_grad and id(p) in encoder_ids ]
+    new_params = [p for p in model.parameters() if p.requires_grad and id(p) not in encoder_ids]
+
     optimizer = torch.optim.AdamW(
         [
             {"params": encoder_params, "lr": lr_config["pretrained_encoder_lr"]},
@@ -177,11 +189,15 @@ def main():
         or schedule["decay_scheduler"] != "cosine"
     ):
         raise ValueError("This loop implements linear warmup followed by cosine decay")
+
     warmup = schedule["linear_warmup_settings"]
     warmup_fraction = warmup["num_steps_in_pct_optimizer_steps"]
+
     start_factor = warmup["rate"]  # e.g. 0.01 = start at 1% of configured LRs.
-    if not 0 <= warmup_fraction < 1 or not 0 < start_factor <= 1:
-        raise ValueError("Require 0 <= warmup fraction < 1 and 0 < rate <= 1")
+
+    assert(warmup_fraction >= 0 and warmup_fraction < 1)
+    assert(start_factor > 0 and start_factor <= 1)
+
     warmup_steps = int(total_steps * warmup_fraction)
 
     def lr_multiplier(step):
@@ -192,6 +208,7 @@ def main():
         return 0.5 * (1.0 + math.cos(math.pi * progress))
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_multiplier)
+
     best_r1 = float("-inf")
 
     log_fields = [
@@ -254,6 +271,7 @@ def main():
                 model.parameters(),
                 config["gradient_clipping_global_norm"],
             )
+
             optimizer.step()
             scheduler.step()
 
@@ -267,17 +285,12 @@ def main():
                 model_lr = optimizer.param_groups[1]["lr"]
 
                 logger.info(
-                    "Epoch %d/%d | Batch %d/%d | Loss: %.4f | Avg loss: %.4f | "
-                    "Encoder LR: %.2e | Model LR: %.2e",
-                    epoch + 1,
-                    epochs,
-                    batch_index,
-                    len(training_dataloader),
-                    batch_loss,
-                    loss_sum / videos_seen,
-                    encoder_lr,
-                    model_lr,
-                )
+                    f"Epoch {epoch + 1}/{epochs} | "
+                    f"Batch {batch_index}/{len(training_dataloader)} | "
+                    f"Loss: {batch_loss:.4f} | "
+                    f"Avg loss: {loss_sum / videos_seen:.4f} | "
+                    f"Encoder LR: {encoder_lr:.2e} | "
+                    f"Model LR: {model_lr:.2e}")
 
         mean_loss = loss_sum / videos_seen
         metrics = test(validation_dataloader, model)
@@ -300,19 +313,13 @@ def main():
             )
 
             logger.info(
-                "Saved checkpoint to %s: validation R@1=%.2f%%",
-                checkpoint_path,
-                best_r1,
-            )
+                f"Saved checkpoint: validation R@1={best_r1:.2f}%")
 
         now = time.perf_counter()
         elapsed_seconds = now - run_start
         epoch_seconds = now - epoch_start
 
-        with open(f"gpu_{gpu}_log.txt", "a", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=log_fields)
-            writer.writerow(
-                {
+        log_fields = {
                     "epoch": epoch + 1,
                     "elapsed_seconds": elapsed_seconds,
                     "epoch_seconds": epoch_seconds,
@@ -320,19 +327,9 @@ def main():
                     "R1": metrics["R1"],
                     "R5": metrics["R5"],
                     "R10": metrics["R10"],
-                }
-            )
+        }
 
-        logger.info(
-            "Epoch %d/%d | Mean loss: %.4f | Validation R@1: %.2f%% | "
-            "Epoch time: %.1f min | Elapsed: %.1f min",
-            epoch + 1,
-            epochs,
-            mean_loss,
-            metrics["R1"],
-            epoch_seconds / 60,
-            elapsed_seconds / 60,
-        )
+        logger.info(log_fields)
 
     video_db.close()
     logger.info("Training run finished in %.1fs", time.perf_counter() - run_start)
