@@ -20,6 +20,7 @@ def fine_search(video_frames: list[Image.Image]) -> list[int]:
     ])
 
     height, width = frames.shape[1:3]
+    assert height >= 2 and width >= 2, f"Frames too small for the 2x2 center patch: {width}x{height}"
     x, y = width // 2, height // 2
 
     center = frames[:, y:y+2, x:x+2, :]
@@ -30,5 +31,7 @@ def fine_search(video_frames: list[Image.Image]) -> list[int]:
 
     mask = (sum_g * 0.8 > sum_r) & (sum_g * 0.8 > sum_b)
     matches = np.flatnonzero(mask).tolist()
+
+    assert all(0 <= i < len(video_frames) for i in matches), "Match index outside the range of input frames"
 
     return matches

@@ -26,30 +26,40 @@ class VideoEncoder(ABC):
 
 class Clip4ClipVideoEncoder(VideoEncoder):
     def __init__(self, model_name="PE-Core-T16-384", checkpoint_path=config["scene_embedding"]["clip4clip"]["pretrained_vision_weights"], device=None):
+        assert Path(checkpoint_path).is_file(), f"Checkpoint not found: {checkpoint_path}"
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.model = pe.CLIP.from_config(model_name, pretrained=True, checkpoint_path=str(checkpoint_path)).to(self.device)
         self.model.eval()
         self.preprocess = transforms.get_image_transform(self.model.image_size)
         self._embedding_length = self.model.visual.output_dim
-
+        assert self._embedding_length > 0, "Non-positive embedding dimension"
+    
     @property
     def embedding_length(self):
         return self._embedding_length
 
     def encode_video(self, boundaries: list[tuple[int, int]], video: list[Image.Image],) -> list[np.ndarray]:
         fps = float(config["dataset_fps"])
-        assert(fps > 0)
+        assert fps > 0, f"dataset_fps must be positive, got {fps}"
+        assert len(video) > 0, "encode_video received an empty frame list"
+
 
         embeddings = []
 
         # no grad
         with torch.inference_mode():
             for start, stop in boundaries:
+                assert 0 <= start < stop <= len(video), (f"Boundary ({start}, {stop}) is invalid for {len(video)} frames")
+
                 #sample at 1 fps
                 indices = np.unique(np.floor(np.arange(start, stop, fps)).astype(np.int64))
+                assert len(indices) > 0, f"No frames sampled for boundary ({start}, {stop})"
+                assert indices[-1] < len(video), "the sample frame index is out of range"
 
                 # One batch and GPU transfer per boundary.
                 batch = torch.stack([self.preprocess(video[int(i)]) for i in indices ]).to(self.device)
+                assert batch.shape[0] == len(indices), "Batch size does not match sampled frames"
+
 
                 frame_features = self.model.encode_image(
                     batch, normalize=True
@@ -58,9 +68,12 @@ class Clip4ClipVideoEncoder(VideoEncoder):
                 # CLIP4Clip-style pooling: normalize frames, average,
                 # then normalize the resulting segment embedding.
                 pooled = torch.nn.functional.normalize(frame_features.mean(dim=0), dim=0)
+                assert pooled.shape == (self._embedding_length,)
+
 
                 embeddings.append(pooled.cpu().numpy())
 
+        assert len(embeddings) == len(boundaries)
         return embeddings
 
 class PlaceHolderVideoEncoder(VideoEncoder):
@@ -81,8 +94,13 @@ class PlaceHolderVideoEncoder(VideoEncoder):
         """
         scene_embeddings = []
         for scene_boundary in boundaries:
+            start, stop = scene_boundary
+            assert 0 <= start < stop <= len(video), (f"Boundary ({start}, {stop}) is invalid for {len(video)} frames")
+
             middle_index = int((scene_boundary[1] + scene_boundary[0]) / 2)
             middle_frame = video[middle_index]
+            assert middle_frame.mode == "RGB", (f"Expected RGB frame, got {middle_frame.mode}")
+
             width, height = middle_frame.size
 
             left_col_middle_square = int(width / 2)
@@ -102,7 +120,7 @@ class PlaceHolderVideoEncoder(VideoEncoder):
                 scene_embeddings.append(np.array([np.random.uniform(0.5, 0.99)]))
             else:
                 scene_embeddings.append(np.array([0]))
-
+        assert len(scene_embeddings) == len(boundaries)
         return scene_embeddings
 
 

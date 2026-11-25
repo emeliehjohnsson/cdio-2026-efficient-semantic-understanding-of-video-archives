@@ -11,21 +11,33 @@ from text_embed import text_embed_init, TextEncoder
 from coarse_search import coarse_search
 from bisect import bisect_right
 from fine_search import fine_search
+import logging
 import math
 import tempfile
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+logger = logging.getLogger(__name__)
+
+
+logging.basicConfig(filename=config[" "],
+                     level=logging.INFO,
+                     format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
+                     filemode='w') # 'a' adds to file, 'w' overwrites
 
 from config import config
 from Utils.read_video_frames import read_video_frame_batches, read_video_metadata
 
 
 def __read_database__():
-    database_path = config["json_database_path"]
+    logger.info(f"Reading database from {config["json_database_path"]}")
 
+    database_path = config["json_database_path"]
+    assert os.path.isfile(database_path), f"Database file not found: {database_path}"
     with open(database_path, "r") as fp:
         data = json.load(fp)
 
+    assert len(data) > 0, f"Database is empty: {database_path}"
     return data
 
 
@@ -42,12 +54,14 @@ def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
 
 def main():
     dataset_path = config["database_path"]
+    assert os.path.isdir(dataset_path), f"Path to database not found: {dataset_path}"
     directory = os.fsencode(dataset_path)
 
-    query = input(f"{config['query_message']}: ")
+    query = input(f"{config["query_message"]}: ")
+    assert len(query) > 0, "Query must not be empty"
     print(f"your query: {query}")
-    textencoder = text_embed_init()
 
+    textencoder = text_embed_init()
     text_embedding = textencoder.encode_query(query)
 
     data = __read_database__()
@@ -62,6 +76,7 @@ def main():
     for file in data_dir:
 
         filename = os.fsdecode(file)
+        assert filename in data, f"{filename} was not found in the database"
 
         video_embedding = data[filename][1]
         video_embedding = np.asarray(
@@ -73,8 +88,10 @@ def main():
         end = start + len(video_embedding)
 
         if stacked_embeddings is None:
+            logger.info("stacked_embedding is None")
             stacked_embeddings = video_embedding
         else:
+            logger.info("stacked_embeddings are concatenated")
             stacked_embeddings = np.concatenate(
                 (stacked_embeddings, video_embedding), axis=0
             )
@@ -155,6 +172,7 @@ def __matched_frames__(dataset_path, data, ranked_matches, use_fine_search=False
 
         fps, width, height = metadata_cache[filename]
         start, stop = map(int, data[filename][0][scene_idx])
+        assert 0 <= start <= stop, f"{filename}: invalid scene bounds {start}-{stop}"
 
         if start < 0 or stop < start:
             raise ValueError(f"Invalid scene bounds for {filename}: {start}, {stop}")
@@ -366,6 +384,7 @@ def __export_matches__(dataset_path, data, ranked_matches):
             # Kill before closing the pipe on failure, avoiding a blocked
             # flush if the encoder is no longer consuming input.
             if process.poll() is None:
+                logger.info("process.poll() is None")
                 process.kill()
             try:
                 if not process.stdin.closed:

@@ -29,7 +29,7 @@ config = {
             "threshold": 30.0,
             "min_scene_len": 25,
             "resize": (160, 90),
-            "adaptive": True, #adaptive:True, better with smooth transitions
+            "adaptive": True, # adaptive:True, better with smooth transitions
             "adaptive_threshold": 3.0,
             "window_width": 2,
             "min_content_val": 15.0,

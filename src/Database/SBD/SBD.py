@@ -6,11 +6,15 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
 from PIL import Image
-from scenedetect import ContentDetector, FrameTimecode
+from scenedetect import ContentDetector, FrameTimecode, AdaptiveDetector
 import cv2
 import numpy as np
+import logging
 from tqdm import tqdm
 import torch
+from time import perf_counter
+
+logger = logging.getLogger(__name__)
 
 
 class SBD(ABC):
@@ -29,12 +33,15 @@ class NaiveSBD(SBD):
         Input:
             - frames, ordered list of frames.
 
-        Output: 
+        Output:
             - list of tuples containing start and end frame of shots.
 
         """
+        n = len(frames)
+        assert n > 0, "naive SBD received an empty frame list"
         shots = [(start, min(start + 29, len(frames) - 1))
                 for start in range(0, len(frames), 30)]
+        logger.debug("Naive SBD: %d frames split into %d shots of up to 30 frames", len(frames), len(shots))
 
         return shots
 
@@ -42,7 +49,6 @@ class NaiveSBD(SBD):
 class PysceneSBD(SBD):
 
     def SBD(self, frames: list[Image.Image]) -> list[tuple[int, int]]:
-        
         """
         Performs shot boundary detection in an ordered list of input frames, ie. splits into physical cuts / transitions.
         it is done using the pyscenedetect library
@@ -56,12 +62,14 @@ class PysceneSBD(SBD):
         """
 
         if not frames:
+            logger.warning("Func pyscene received no frames, return empty shots")
             return []
 
         # Each batch restarts frame indexes at zero, so detector state must restart too.
         detector = ContentDetector(
             threshold=config["SBD"]["pyscene"]["threshold"],
-            min_scene_len=config["SBD"]["pyscene"]["min_scene_len"])
+            min_scene_len=config["SBD"]["pyscene"]["min_scene_len"],
+        )
 
         last_timecode = None
         cuts = []
@@ -82,10 +90,12 @@ class PysceneSBD(SBD):
             tqdm.write(f"cuts = {cuts}")
 
         cut_indices = sorted({cut.get_frames() for cut in cuts if 0 < cut.get_frames() < len(frames)})
+        assert all(isinstance(c, int) for c in cut_indices), "Cut indices must be ints"
 
         boundaries = [0, *cut_indices, len(frames)]
 
         ret = [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
+        logger.info("Pyscene: %d shots, shot length: min:%d mean:%.1f max:%d frames", len(ret), min(lengths), np.mean(lengths), max(lengths))
 
         return ret
 
@@ -162,13 +172,88 @@ class TransNetV2SBD(SBD):
         return ret
     
 
+class PysceneIntensitySBD(SBD):
+    def SBD(self, frames: list[Image.Image]) -> list[tuple[int, int]]:
+        """
+        Shot boundary detection using PySceneDetect, scoring only the
+        intensity (luma) change between consecutive frames.
+        """
+
+        assert isinstance(frames, (list, tuple)), (f"frames must be a list of PIL images, got {type(frames).__name__}")
+
+        if not frames:
+            logger.warning("PysceneIntensitySBD called with no frames: returning []")
+            return []
+
+        assert all(isinstance(f, Image.Image) for f in frames), ("all frames must be Image.Image")
+        cfg = config["SBD"]["pyscene_intensity"]
+        resize = cfg["resize"]
+
+        logger.info(
+            "Starting intensity SBD on %d frames (adaptive=%s, resize=%s, min_scene_len=%s)",
+            len(frames),
+            cfg["adaptive"],
+            resize,
+            cfg["min_scene_len"],
+        )
+
+        if cfg["adaptive"]:
+            logger.debug("Using AdaptiveDetector (adaptive_threshold=%s, window_width=%s, min_content_val=%s)", cfg["adaptive_threshold"], cfg["window_width"], cfg["min_content_val"],)
+            detector = AdaptiveDetector(
+                adaptive_threshold=cfg["adaptive_threshold"],
+                min_scene_len=cfg["min_scene_len"],
+                window_width=cfg["window_width"],
+                min_content_val=cfg["min_content_val"],
+                luma_only=True,
+            )
+        else:
+            logger.debug("Using fault (threshold=%s)", cfg["threshold"])
+            detector = ContentDetector(
+                threshold=cfg["threshold"],
+                min_scene_len=cfg["min_scene_len"],
+                luma_only=True,
+            )
+
+        cuts = []
+        last_timecode = None
+
+        for i, frame in enumerate(frames):
+            # Manual frame feeding means no automatic downscaling, so do it here.
+            small = frame.convert("RGB").resize(resize, Image.BILINEAR)
+            np_frame = cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2BGR)
+
+            last_timecode = FrameTimecode(i, fps=config["dataset_fps"])
+            cuts.extend(detector.process_frame(last_timecode, np_frame))
+
+        assert last_timecode is not None, "no frames were processed"
+        cuts.extend(detector.post_process(last_timecode))
+
+        cut_indices = sorted(
+            {c.get_frames() for c in cuts if 0 < c.get_frames() < len(frames)}
+        )
+
+        if config["debug"]:
+            print(f"pyscene intensity cuts = {cut_indices}")
+
+        boundaries = [0, *cut_indices, len(frames)]
+        return [
+            (start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])
+        ]
+
+
 def SBD_init() -> SBD:
     if config["SBD"]["method"] == "placeholder":
         SBD_model = NaiveSBD()
+        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
+        return SBD_model
+    elif config["SBD"]["method"] == "pyscene_intensity":
+        SBD_model = PysceneIntensitySBD()
         return SBD_model
     elif config["SBD"]["method"] == "transnetv2":
         SBD_model = TransNetV2SBD()
         return SBD_model
     else:
         SBD_model = PysceneSBD()
+        logger.warning("Unknown SBD method %r, using pyscene instead", method)
+        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
         return SBD_model
