@@ -50,7 +50,7 @@ def main():
     scene_embedding_model = embed_scene_init()
     SBD_model = SBD_init()
 
-    dataset_dir = [os.listdir(directory)[0]]
+    dataset_dir = [os.listdir(directory)[1]]
     if not config["debug"]:
         dataset_dir = os.listdir(directory)
 

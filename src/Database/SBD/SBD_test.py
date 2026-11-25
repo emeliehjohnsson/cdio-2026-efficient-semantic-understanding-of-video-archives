@@ -14,9 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from config import config
-from Database.SBD.SBD import shot_boundary_detection
+from Database.SBD.SBD import SBD_init
 from Utils.read_video_frames import read_video_frame_batches
-
 
 # Evaluation options. Relative paths are resolved from the project root.
 DATASET_PATH = "dataset/BBC"
@@ -24,8 +23,18 @@ SBD_METHOD = config["SBD"]["method"]
 RAM_GB = config["video_frame_ram_gb"]
 
 VIDEO_EXTENSIONS = {
-    ".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".mpg", ".mpeg",
-    ".wmv", ".ts", ".mts", ".m2ts",
+    ".mp4",
+    ".mkv",
+    ".avi",
+    ".mov",
+    ".m4v",
+    ".webm",
+    ".mpg",
+    ".mpeg",
+    ".wmv",
+    ".ts",
+    ".mts",
+    ".m2ts",
 }
 
 
@@ -50,7 +59,9 @@ class DetectionCounts:
     @property
     def f1(self) -> float:
         precision, recall = self.precision, self.recall
-        return 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        return (
+            2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        )
 
     def add(self, counts: "DetectionCounts") -> None:
         """Accumulate counts from another video before calculating dataset scores."""
@@ -73,7 +84,9 @@ def read_shot_labels(label_path: str | Path) -> list[tuple[int, int]]:
                     f"{label_path}:{line_number}: expected two integer frame indexes"
                 ) from error
             if start < 0 or end < start or (shots and start <= shots[-1][1]):
-                raise ValueError(f"{label_path}:{line_number}: invalid or overlapping shot range")
+                raise ValueError(
+                    f"{label_path}:{line_number}: invalid or overlapping shot range"
+                )
             shots.append((start, end))
     if not shots:
         raise ValueError(f"No shot labels found in {label_path}")
@@ -91,24 +104,39 @@ def pair_videos_and_labels(dataset_path: str | Path) -> list[tuple[Path, Path]]:
     dataset_path = Path(dataset_path)
     video_dir, label_dir = dataset_path / "Videos", dataset_path / "SBDLabels"
     if not video_dir.is_dir() or not label_dir.is_dir():
-        raise FileNotFoundError(f"Dataset must contain Videos/ and SBDLabels/: {dataset_path}")
-    videos = sorted(path for path in video_dir.iterdir()
-                    if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS)
-    labels = sorted(path for path in label_dir.iterdir()
-                    if path.is_file() and path.suffix.lower() == ".txt")
+        raise FileNotFoundError(
+            f"Dataset must contain Videos/ and SBDLabels/: {dataset_path}"
+        )
+    videos = sorted(
+        path
+        for path in video_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS
+    )
+    labels = sorted(
+        path
+        for path in label_dir.iterdir()
+        if path.is_file() and path.suffix.lower() == ".txt"
+    )
     if not videos:
         raise ValueError(f"No videos found in {video_dir}")
 
     pairs = []
     used_labels = set()
     for video in videos:
-        matches = [label for label in labels if label.stem.casefold() == video.stem.casefold()]
+        matches = [
+            label for label in labels if label.stem.casefold() == video.stem.casefold()
+        ]
         if not matches:
             video_id = _bbc_id(video.stem)
-            matches = [label for label in labels
-                       if video_id is not None and _bbc_id(label.stem) == video_id]
+            matches = [
+                label
+                for label in labels
+                if video_id is not None and _bbc_id(label.stem) == video_id
+            ]
         if len(matches) != 1 or matches[0] in used_labels:
-            raise ValueError(f"Expected one unique label file for {video.name}, found {matches}")
+            raise ValueError(
+                f"Expected one unique label file for {video.name}, found {matches}"
+            )
         pairs.append((video, matches[0]))
         used_labels.add(matches[0])
     return pairs
@@ -127,11 +155,14 @@ def detect_video_cuts(video_path: str | Path) -> tuple[list[int], int]:
     with closing(read_video_frame_batches(video_path, RAM_GB)) as batches:
         for frame_start, frames in batches:
             try:
-                print(f"  Frames {frame_start}–{frame_start + len(frames) - 1}: detecting shots",
-                      flush=True)
+                print(
+                    f"  Frames {frame_start}–{frame_start + len(frames) - 1}: detecting shots",
+                    flush=True,
+                )
                 # Keep the evaluator output free of the detector's cut-list debug prints.
                 with redirect_stdout(io.StringIO()):
-                    shots = shot_boundary_detection(frames, SBD_METHOD)
+                    SBD_model = SBD_init()
+                    shots = SBD_model.SBD(frames)
                 cuts.extend(frame_start + start for start, _ in shots if start > 0)
                 frame_count = frame_start + len(frames)
             finally:
@@ -139,7 +170,9 @@ def detect_video_cuts(video_path: str | Path) -> tuple[list[int], int]:
     return cuts, frame_count
 
 
-def match_cuts( predicted: list[int], reference: list[int], tolerance: int = 1) -> DetectionCounts:
+def match_cuts(
+    predicted: list[int], reference: list[int], tolerance: int = 1
+) -> DetectionCounts:
     """Maximize one-to-one matches with abs(predicted - reference) <= tolerance.
 
     Ordered greedy matching is sufficient for this fixed symmetric tolerance.
@@ -171,24 +204,31 @@ def evaluate_dataset(dataset_path: str | Path) -> DetectionCounts:
     totals = DetectionCounts()
     pairs = pair_videos_and_labels(dataset_path)
     for index, (video, labels) in enumerate(pairs, 1):
+        if index 
         shots = read_shot_labels(labels)
         reference = [start for start, _ in shots[1:]]
-        print(f"[{index}/{len(pairs)}] {video.name} (labels: {labels.name})", flush=True)
+        print(
+            f"[{index}/{len(pairs)}] {video.name} (labels: {labels.name})", flush=True
+        )
         predicted, frame_count = detect_video_cuts(video)
         if shots[-1][1] >= frame_count:
             raise ValueError(
                 f"{labels.name} references frame {shots[-1][1]}, but {video.name} "
                 f"decoded only {frame_count} frames"
             )
-        print(f"  {frame_count} frames; {len(predicted)} detections / {len(reference)} reference cuts")
+        print(
+            f"  {frame_count} frames; {len(predicted)} detections / {len(reference)} reference cuts"
+        )
         totals.add(match_cuts(predicted, reference))
     return totals
 
 
 def main() -> None:
     """Print dataset precision, recall and F1 at ±1-frame matching tolerance."""
-    dataset_path = PROJECT_ROOT / DATASET_PATH
-    print(f"Dataset: {dataset_path}\nSBD method: {SBD_METHOD}; batch budget: {RAM_GB} GB")
+    dataset_path = config["database_path"]
+    print(
+        f"Dataset: {dataset_path}\nSBD method: {SBD_METHOD}; batch budget: {RAM_GB} GB"
+    )
     scores = evaluate_dataset(dataset_path)
     print("\nDataset scores at ±1 frame tolerance:")
     print(f"Precision: {scores.precision:.6f}")

@@ -35,7 +35,7 @@ config = {
             "min_content_val": 15.0,
         },
         "transnetv2": {
-            "weights": "/home/vscode/.local/lib/python3.12/site-packages/transnetv2_pytorch/transnetv2-pytorch-weights.pth",
+            "weights": "/datasets/models/weights/transnetv2-pytorch-weights.pth",
             "threshold": 0.5,
             "min_scene_len": 25,   # merge shots shorter than this (frames)
             "device": "cuda",
