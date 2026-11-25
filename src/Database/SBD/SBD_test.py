@@ -3,6 +3,28 @@
 Run this file directly. Edit the options below; no CLI arguments are needed.
 """
 
+"""
+pyscene_intensity for bbc01:
+Dataset scores at ±1 frame tolerance:
+Precision: 0.948320
+Recall:    0.826577
+F1 score:  0.883273
+FA:        20
+FN:        77
+
+
+Transnetv2 for bbc01: 
+Dataset scores at ±1 frame tolerance:
+Precision: 0.981352
+Recall:    0.948198
+F1 score:  0.964490
+FA:        8
+FN:        23
+
+
+"""
+
+
 from contextlib import closing, redirect_stdout
 from dataclasses import dataclass
 import io
@@ -204,7 +226,8 @@ def evaluate_dataset(dataset_path: str | Path) -> DetectionCounts:
     totals = DetectionCounts()
     pairs = pair_videos_and_labels(dataset_path)
     for index, (video, labels) in enumerate(pairs, 1):
-        if index 
+        if index > 1:
+            break
         shots = read_shot_labels(labels)
         reference = [start for start, _ in shots[1:]]
         print(
