@@ -15,6 +15,8 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 import core.vision_encoder.pe as pe
 import core.vision_encoder.transforms as transforms
 
+from T2VRTraining.Utils.modelloading import Clip4Clip
+
 class VideoEncoder(ABC):
     @property
     @abstractmethod
@@ -29,7 +31,29 @@ class Clip4ClipVideoEncoder(VideoEncoder):
     def __init__(self, model_name="PE-Core-T16-384", checkpoint_path=config["scene_embedding"]["clip4clip"]["pretrained_vision_weights"], device=None):
         assert Path(checkpoint_path).is_file(), f"Checkpoint not found: {checkpoint_path}"
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.model = pe.CLIP.from_config(model_name, pretrained=True, checkpoint_path=str(checkpoint_path)).to(self.device)
+
+        checkpoint = torch.load(
+            checkpoint_path,
+            map_location="cpu",
+            weights_only=True)
+
+        encoder = pe.CLIP.from_config(
+            config["scene_embedding"]["PE"]["model_name"],
+            pretrained=True,
+            checkpoint_path=config["path_to_pretrained_encoder_weights"],
+        )
+
+        self.model = Clip4Clip(
+            base_encoder_module=encoder,
+            preprocess=transforms.get_image_transform(encoder.image_size),
+            embedding_dim=encoder.visual.output_dim,
+            tokenizer=transforms.get_text_tokenizer(encoder.context_length),
+            image_dim=(encoder.image_size, encoder.image_size),
+        )
+
+        self.model.load_state_dict(checkpoint["model_state_dict"])
+
+        self.model.to(device)
         self.model.eval()
         self.preprocess = transforms.get_image_transform(self.model.image_size)
         self._embedding_length = self.model.visual.output_dim
@@ -43,7 +67,6 @@ class Clip4ClipVideoEncoder(VideoEncoder):
         fps = float(config["dataset_fps"])
         assert fps > 0, f"dataset_fps must be positive, got {fps}"
         assert len(video) > 0, "encode_video received an empty frame list"
-
 
         embeddings = []
 
@@ -59,18 +82,14 @@ class Clip4ClipVideoEncoder(VideoEncoder):
 
                 # One batch and GPU transfer per boundary.
                 batch = torch.stack([self.preprocess(video[int(i)]) for i in indices ]).to(self.device)
+
                 assert batch.shape[0] == len(indices), "Batch size does not match sampled frames"
 
+                encoded_video = self.model.encode_video(batch)
 
-                frame_features = self.model.encode_image(batch, normalize=True).float()
+                assert encoded_video.shape == (self._embedding_length,)
 
-                # CLIP4Clip-style pooling: normalize frames, average,
-                # then normalize the resulting segment embedding.
-                pooled = torch.nn.functional.normalize(frame_features.mean(dim=0), dim=0)
-                assert pooled.shape == (self._embedding_length,)
-
-
-                embeddings.append(pooled.cpu().numpy())
+                embeddings.append(encoded_video.cpu().numpy())
 
         assert len(embeddings) == len(boundaries)
         return embeddings

@@ -56,9 +56,8 @@ def __write_database__(database: dict):
 def __boundary_detection(frames: list[Image.Image], SBD_model: SBD) -> list[tuple[int, int]]:
     assert len(frames) > 0, "No frames in frame"
     start = time.perf_counter()
-    shot_index_list = SBD(frames, config["SBD"]["method"])
-    logger.info("SBD found %d shots in %.1fs", len(shot_index_list), perf_counter() - start)
     shot_index_list = SBD_model.SBD(frames)
+    logger.info("SBD found %d shots in %.1fs", len(shot_index_list), perf_counter() - start)
     if config["do_semantic_scene_segmentation"]:
         scene_index_list = scene_segmentation(shot_index_list, frames)
         result = scene_index_list
