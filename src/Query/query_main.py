@@ -69,7 +69,7 @@ def main():
     stacked_embeddings = None
     ranges = []
 
-    data_dir = [os.listdir(directory)[0]]
+    data_dir = [os.listdir(directory)[1]]
     if not config["debug"]:
         data_dir = os.listdir(directory)
 
