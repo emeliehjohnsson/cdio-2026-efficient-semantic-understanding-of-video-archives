@@ -6,6 +6,7 @@ import time
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
+
 from torch.utils.data import DataLoader, random_split
 from torch.nn import functional as F
 

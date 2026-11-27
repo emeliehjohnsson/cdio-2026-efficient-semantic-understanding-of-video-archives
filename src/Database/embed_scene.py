@@ -30,6 +30,7 @@ class VideoEncoder(ABC):
 class Clip4ClipVideoEncoder(VideoEncoder):
     def __init__(self, model_name="PE-Core-T16-384", checkpoint_path=config["scene_embedding"]["clip4clip"]["pretrained_vision_weights"], device=None):
         assert Path(checkpoint_path).is_file(), f"Checkpoint not found: {checkpoint_path}"
+
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
 
         checkpoint = torch.load(
@@ -40,7 +41,7 @@ class Clip4ClipVideoEncoder(VideoEncoder):
         encoder = pe.CLIP.from_config(
             config["scene_embedding"]["PE"]["model_name"],
             pretrained=True,
-            checkpoint_path=config["path_to_pretrained_encoder_weights"],
+            checkpoint_path=config["scene_embedding"]["PE"]["path_to_pretrained_encoder_weights"],
         )
 
         self.model = Clip4Clip(
@@ -53,10 +54,10 @@ class Clip4ClipVideoEncoder(VideoEncoder):
 
         self.model.load_state_dict(checkpoint["model_state_dict"])
 
-        self.model.to(device)
+        self.model.to(self.device)
         self.model.eval()
-        self.preprocess = transforms.get_image_transform(self.model.image_size)
-        self._embedding_length = self.model.visual.output_dim
+        self.preprocess = self.model.preprocess 
+        self._embedding_length = self.model.embedding_dim
         assert self._embedding_length > 0, "Non-positive embedding dimension"
     
     @property
@@ -80,12 +81,16 @@ class Clip4ClipVideoEncoder(VideoEncoder):
                 assert len(indices) > 0, f"No frames sampled for boundary ({start}, {stop})"
                 assert indices[-1] < len(video), "the sample frame index is out of range"
 
+                max_frames = self.model.max_frames
+                if len(indices) > max_frames:
+                    sample_positions = np.linspace( 0, len(indices) - 1, num=max_frames).round().astype(np.int64)
+                    indices = indices[sample_positions]
                 # One batch and GPU transfer per boundary.
                 batch = torch.stack([self.preprocess(video[int(i)]) for i in indices ]).to(self.device)
 
                 assert batch.shape[0] == len(indices), "Batch size does not match sampled frames"
 
-                encoded_video = self.model.encode_video(batch)
+                encoded_video = self.model.encode_video(batch.unsqueeze(0))[0]
 
                 assert encoded_video.shape == (self._embedding_length,)
 
@@ -144,7 +149,7 @@ class PlaceHolderVideoEncoder(VideoEncoder):
 
 def embed_scene_init() -> VideoEncoder:
     if config["scene_embedding"]["method"] == "clip4clip":
-        model = Clip4ClipVideoEncoder(config["scene_embedding"]["clip4clip"]["pretrained_model_name"])
+        model = Clip4ClipVideoEncoder()
         return model
     else:
         model = PlaceHolderVideoEncoder() 

@@ -93,11 +93,7 @@ class PysceneSBD(SBD):
         assert all(isinstance(c, int) for c in cut_indices), "Cut indices must be ints"
 
         boundaries = [0, *cut_indices, len(frames)]
-
-        ret = [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
-        logger.info("Pyscene: %d shots, shot length: min:%d mean:%.1f max:%d frames", len(ret), min(lengths), np.mean(lengths), max(lengths))
-
-        return ret
+        return list(zip(boundaries[:-1], boundaries[1:]))
 
 from functools import lru_cache
 
@@ -236,15 +232,11 @@ class PysceneIntensitySBD(SBD):
             print(f"pyscene intensity cuts = {cut_indices}")
 
         boundaries = [0, *cut_indices, len(frames)]
-        return [
-            (start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])
-        ]
-
+        return list(zip(boundaries[:-1], boundaries[1:]))
 
 def SBD_init() -> SBD:
     if config["SBD"]["method"] == "placeholder":
         SBD_model = NaiveSBD()
-        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
         return SBD_model
     elif config["SBD"]["method"] == "pyscene_intensity":
         SBD_model = PysceneIntensitySBD()
@@ -254,6 +246,5 @@ def SBD_init() -> SBD:
         return SBD_model
     else:
         SBD_model = PysceneSBD()
-        logger.warning("Unknown SBD method %r, using pyscene instead", method)
-        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
+        logger.warning("Unknown SBD method %r, using pyscene instead", config["SBD"]["method"])
         return SBD_model
