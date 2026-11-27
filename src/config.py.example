@@ -54,7 +54,9 @@ config =  \
                 "det_size": 640,
                 "gpu": 0 #GPU index, -1 for CPU
             },
-            "sample_every_n_frames": 25, #Match with the fps for the video for 1fps sampling
+            "sample_every_n_frames": 25, # Match with the fps for the video for 1fps sampling
+            "min_det_score": 0.6, # Insightface will already drop faces below 0.5
+            "min_face_size": 20, # Shortest allowed side of the face box (basically discard too small face detections)
             "output_dir": "/path/to/DB/faces"
         }
 }

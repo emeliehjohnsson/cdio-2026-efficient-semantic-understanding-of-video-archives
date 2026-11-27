@@ -60,7 +60,7 @@ def draw_faces(metadata: list[dict]):
                     draw.rectangle((x1, y1, x2, y2), outline="lime", width=2)
                     draw.text(
                         (x1, max(y1 - 12, 0)),
-                        f"{face['det_score']:.2f}",
+                        f"shot {face['shot']} {face['det_score']:.2f}",
                         fill="lime",
                     )
 
