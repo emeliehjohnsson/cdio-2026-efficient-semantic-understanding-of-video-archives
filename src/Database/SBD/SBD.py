@@ -95,7 +95,6 @@ class PysceneSBD(SBD):
         boundaries = [0, *cut_indices, len(frames)]
 
         ret = [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
-        logger.info("Pyscene: %d shots, shot length: min:%d mean:%.1f max:%d frames", len(ret), min(lengths), np.mean(lengths), max(lengths))
 
         return ret
 
@@ -244,7 +243,6 @@ class PysceneIntensitySBD(SBD):
 def SBD_init() -> SBD:
     if config["SBD"]["method"] == "placeholder":
         SBD_model = NaiveSBD()
-        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
         return SBD_model
     elif config["SBD"]["method"] == "pyscene_intensity":
         SBD_model = PysceneIntensitySBD()
@@ -252,8 +250,10 @@ def SBD_init() -> SBD:
     elif config["SBD"]["method"] == "transnetv2":
         SBD_model = TransNetV2SBD()
         return SBD_model
+    elif config["SBD"]["method"] == "pyscene":
+            SBD_model = PysceneSBD()
+            return SBD_model
     else:
         SBD_model = PysceneSBD()
         logger.warning("Unknown SBD method %r, using pyscene instead", method)
-        logger.info("SBD finished with %d shots in %.1fsec", len(shots), perf_counter() - start)
         return SBD_model
