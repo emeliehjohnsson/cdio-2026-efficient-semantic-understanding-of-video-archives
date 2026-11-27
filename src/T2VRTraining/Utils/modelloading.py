@@ -42,7 +42,7 @@ class Clip4Clip(torch.nn.Module):
 
         if config["clip4clip_settings"]["pooling_method"] == "seqtransf":
 
-            self.position_embeddings = torch.nn.Embedding( config["max_frames_per_clip"], embedding_dim)
+            self.position_embeddings = torch.nn.Embedding(config["max_frames_per_clip"], embedding_dim)
 
             torch.nn.init.normal_(self.position_embeddings.weight, std=0.01)
 
