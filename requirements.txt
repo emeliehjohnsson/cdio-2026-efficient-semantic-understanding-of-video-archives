@@ -14,3 +14,7 @@ huggingface-hub
 ftfy
 regex
 tqdm
+
+insightface==2.1
+scikit-image<2.2
+onnxruntime-gpu==1.20.2

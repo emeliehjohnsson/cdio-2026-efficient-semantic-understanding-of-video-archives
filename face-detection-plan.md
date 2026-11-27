@@ -10,15 +10,22 @@ We will use **InsightFace** because it does all steps in one call (find the face
 
 ## What have been done
 
-For each video:
+Detecting faces (#80) and linking them to shots (#76) is done. For each video:
 
-1. `read_sampled_video_frames` decodes every `sample_every_n_frames`-th frame with ffmpeg, at **full resolution** compared to the normal pipeline that squashes frames to 256x256 (too small to detect/embed faces).
-2. `InsightFaceEncoder.detect_and_embed` finds all faces in the frame and returns a box, a confidence score and a 512 number embedding for each face. Basically does everything. 
-3. `face_index_main.py` saves everything to `config["face"]["output_dir"]`:
+1. `face_index_main.py` reads the shots of the video from `database.json` (made by `database_main.py`). Videos that are not in `database.json` are skipped.
+2. `read_sampled_video_frames` decodes every `sample_every_n_frames`-th frame with ffmpeg, at **full resolution** compared to the normal pipeline that squashes frames to 256x256 (too small to detect/embed faces).
+3. `InsightFaceEncoder.detect_and_embed` finds all faces in the frame and returns a box, a confidence score and a 512 number embedding for each face. Basically does everything.
+4. Faces with a score below `min_det_score` or a box side shorter than `min_face_size` pixels are thrown away.
+5. Each kept face gets the index of the shot its frame is in.
+6. Everything is saved to `config["face"]["output_dir"]`:
    - `faces.npy`: one row of 512 numbers per face
-   - `faces_meta.json`: per face, which video, which frame, the box and the score
+   - `faces_meta.json`: per face, which video, which shot, which frame, the box and the score
 
-We have **Not** linked faces to shots yet, filtered out/removed small or uncertain faces and we have also not matched faces to a persons.
+We take every n-th frame (1 fps) and not a few frames per shot, so faces in long shots aren't missed. Shots shorter than `sample_every_n_frames` can get no sampled frame and then have no faces.
+
+**The `shot` value is the position in the shot list in `database.json`.** If `database_main.py` is rerun (for example with another SBD method) the shots change, so `face_index_main.py` has to be rerun too.
+
+We have **not** matched faces to a person yet (#77).
 
 The expensive parts seems like decoding the video and running the detector over the whole frame so embedding a face should be cheap afterwards we find something. 
 
@@ -39,11 +46,11 @@ If InsightFace doesn't work then a fallback could be OpenCV's YuNet + SFace (wor
 2. The model is already on Nikola in `/datasets/models/insightface/models/buffalo_l/`.
 3. Copy the `face` section from `config_nikola.py.example` into your `config.py`. Set `gpu` to a GPU that is free (check available gpus bu typing `nvidia-smi`).
 4. Point `database_path` at videos with people (e.g. `/datasets/dataset/MSRVTT/videos/all`). `debug: True` only reads the first video.
-5. Run `python src/Database/face_index_main.py`. Saves `faces.npy` and `faces_meta.json` to `DB/faces/`.
-6. Run `python src/Database/face_test.py`. Saves some frames with the face boxes drawn to `DB/faces/check/`.
+5. Run `python src/Database/database_main.py` so the shots for those videos are in `database.json`.
+6. Run `python src/Database/face_index_main.py`. Saves `faces.npy` and `faces_meta.json` to `DB/faces/`.
+7. Run `python src/Database/face_test.py`. Saves some frames with the face boxes, shot index and score drawn to `DB/faces/check/`.
 
 ## Open questions for later
 
-- **Frames per shot vs every n-th frame:** now we take every n-th frame of the video. When linking to shots (which is issue #76) it may be better to take a few frames per shot instead but we have to ensure that no faces are missed.
-- **Filtering:** Decide on which minimum face size and detection score to keep (its a TODO in `embed_faces.py`).
-- **Frame indexes:** the indexes should match the shot database since both count frames the same way with ffmpeg, but this also have to be tested when linking faces to shots.
+- **Thresholds:** `min_det_score` 0.6 and `min_face_size` 20 are first guesses, check them when evaluating (#79).
+- **Frame indexes:** the indexes should match the shot database since both count frames the same way with ffmpeg. Check in `face_test.py` that the drawn shot index fits the shot in the video.
