@@ -6,6 +6,7 @@ import time
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
+
 from torch.utils.data import DataLoader, random_split
 from torch.nn import functional as F
 
@@ -126,6 +127,7 @@ def main():
         Path(config["save_path_checkpoints"])
         / f"gpu_{config['gpu']}_{config['checkpoint_name']}.pt"
     )
+
     assert checkpoint_path.is_file(), f"Checkpoint not found: {checkpoint_path}"
     split_path = Path(config["dataset_path_to_training_split"])
     assert split_path.is_file(), f"Training split not found: {split_path}"

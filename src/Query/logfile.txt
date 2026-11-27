@@ -1,0 +1,14 @@
+2026-11-26 15:15:47,497 INFO [root]: Missing keys for loading model: []
+2026-11-26 15:15:47,497 INFO [root]: Unexpected keys for loading model: []
+2026-11-26 15:15:48,731 INFO [__main__]: Reading database from /workspaces/app/DB/database.json
+2026-11-26 15:15:51,342 INFO [__main__]: stacked_embedding is None
+2026-11-26 15:15:51,357 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,376 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,402 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,426 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,446 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,462 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,482 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,506 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,522 INFO [__main__]: stacked_embeddings are concatenated
+2026-11-26 15:15:51,538 INFO [__main__]: stacked_embeddings are concatenated
