@@ -22,12 +22,6 @@ from time import perf_counter
 logger = logging.getLogger(__name__)
 
 
-logging.basicConfig(filename=config[" "],
-                     level=logging.INFO,
-                     format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
-                     filemode='w') # 'a' adds to file, 'w' overwrites
-
-
 
 def __init_database_element__():
     element = np.empty(1)
@@ -56,9 +50,8 @@ def __write_database__(database: dict):
 def __boundary_detection(frames: list[Image.Image], SBD_model: SBD) -> list[tuple[int, int]]:
     assert len(frames) > 0, "No frames in frame"
     start = time.perf_counter()
-    shot_index_list = SBD(frames, config["SBD"]["method"])
-    logger.info("SBD found %d shots in %.1fs", len(shot_index_list), perf_counter() - start)
     shot_index_list = SBD_model.SBD(frames)
+    logger.info("SBD found %d shots in %.1fs", len(shot_index_list), perf_counter() - start)
     if config["do_semantic_scene_segmentation"]:
         scene_index_list = scene_segmentation(shot_index_list, frames)
         result = scene_index_list
@@ -85,7 +78,7 @@ def main():
     scene_embedding_model = embed_scene_init()
     SBD_model = SBD_init()
 
-    dataset_dir = [os.listdir(directory)[0]]
+    dataset_dir = [os.listdir(directory)[1]]
     if not config["debug"]:
         dataset_dir = os.listdir(directory)
 
@@ -130,8 +123,7 @@ def main():
     file_bar.close()
     __write_database__(database)
 
-    logger.info("Run finished in %.1fs",
-                time.perf_counter() - start)
+    logger.info("Run finished in %.1fs", time.perf_counter() - start)
 
     return
 

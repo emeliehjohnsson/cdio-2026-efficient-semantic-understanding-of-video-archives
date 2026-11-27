@@ -14,19 +14,14 @@ from fine_search import fine_search
 import logging
 import math
 import tempfile
+from config import config
+from Utils.read_video_frames import read_video_metadata
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 logger = logging.getLogger(__name__)
 
 
-logging.basicConfig(filename=config[" "],
-                     level=logging.INFO,
-                     format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
-                     filemode='w') # 'a' adds to file, 'w' overwrites
-
-from config import config
-from Utils.read_video_frames import read_video_frame_batches, read_video_metadata
 
 
 def __read_database__():
@@ -69,7 +64,7 @@ def main():
     stacked_embeddings = None
     ranges = []
 
-    data_dir = [os.listdir(directory)[0]]
+    data_dir = [os.listdir(directory)[1]]
     if not config["debug"]:
         data_dir = os.listdir(directory)
 

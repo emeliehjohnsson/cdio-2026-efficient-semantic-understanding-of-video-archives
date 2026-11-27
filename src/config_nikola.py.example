@@ -5,7 +5,7 @@ config = {
     # ----------------------------
     # Paths
     # ----------------------------
-    "database_path": "/datasets/dataset/BBC/Videos",
+    "database_path": "/workspaces/app/MSRVTT_videos",
     "json_database_path": "/workspaces/app/DB/database.json",
     "model_dir": "/datasets/models/perception_models/",
     # ----------------------------
@@ -23,16 +23,23 @@ config = {
     "do_semantic_scene_segmentation": False,
     # SBD related settings
     "SBD": {
-        "method": "pyscene_intensity",  # Valid choices: placeholder, pyscenedetect
+        "method": "placeholder",  # Valid choices: placeholder, pyscene, pyscene_intensity, transnetv2
         "pyscene": {"threshold": 27, "min_scene_len": 25},
         "pyscene_intensity": {
             "threshold": 30.0,
             "min_scene_len": 25,
             "resize": (160, 90),
-            "adaptive": True, # adaptive:True, better with smooth transitions
+            "adaptive": False, # adaptive:True, better with smooth transitions
             "adaptive_threshold": 3.0,
             "window_width": 2,
             "min_content_val": 15.0,
+        },
+        "transnetv2": {
+            "weights": "/datasets/models/weights/transnetv2-pytorch-weights.pth",
+            "threshold": 0.5,
+            "min_scene_len": 25,
+            "device": "cuda",
+            "fill_gaps": True,
         },
     },
     "scene_embedding": {
