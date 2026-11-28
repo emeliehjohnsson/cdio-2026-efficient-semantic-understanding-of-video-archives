@@ -14,6 +14,8 @@ from fine_search import fine_search
 import logging
 import math
 import tempfile
+from fractions import Fraction
+from time import perf_counter
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -58,45 +60,55 @@ def main():
     assert os.path.isdir(dataset_path), f"Path to database not found: {dataset_path}"
     directory = os.fsencode(dataset_path)
 
+    textencoder = text_embed_init()
+    data = __read_database__()
+
     query = input(f"{config["query_message"]}: ")
     assert len(query) > 0, "Query must not be empty"
     print(f"your query: {query}")
 
-    textencoder = text_embed_init()
     text_embedding = textencoder.encode_query(query)
 
-    data = __read_database__()
-
+    started_at = perf_counter()
     stacked_embeddings = None
+    embedding_blocks = []
     ranges = []
+    offset = 0
+
 
     data_dir = [os.listdir(directory)[1]]
     if not config["debug"]:
         data_dir = os.listdir(directory)
 
     for file in data_dir:
-
         filename = os.fsdecode(file)
+        if filename.startswith("._") or not filename.lower().endswith(".mp4"):
+            continue
+
         assert filename in data, f"{filename} was not found in the database"
 
-        video_embedding = data[filename][1]
-        video_embedding = np.asarray(
-            [np.array(x, dtype=np.float32) for x in video_embedding], dtype=np.float32
-        )
+        embeddings = np.asarray(data[filename][1], dtype=np.float32)
+        if len(embeddings) == 0:
+            continue
 
-        start = 0 if stacked_embeddings is None else len(stacked_embeddings)
+        end = offset + len(embeddings)
+        embedding_blocks.append(embeddings)
+        ranges.append((offset, end, filename))
+        offset = end
 
-        end = start + len(video_embedding)
+    if not embedding_blocks:
+        logger.info("No scene embeddings to search")
+        return
 
-        if stacked_embeddings is None:
-            logger.info("stacked_embedding is None")
-            stacked_embeddings = video_embedding
-        else:
-            logger.info("stacked_embeddings are concatenated")
-            stacked_embeddings = np.concatenate(
-                (stacked_embeddings, video_embedding), axis=0
-            )
-        ranges.append((start, end, filename))
+    stacked_embeddings = np.concatenate(embedding_blocks, axis=0)
+    logger.info(
+        "Stacked %d embeddings from %d videos in %.1fs",
+        offset,
+        len(ranges),
+        perf_counter() - started_at,
+    )
+
+    started_at = perf_counter()
 
     top_candidates, top_scores = coarse_search(
         stacked_embeddings, text_embedding, config["num_candidates_coarse_search"]
@@ -105,8 +117,14 @@ def main():
     if len(top_candidates) != len(top_scores):
         raise ValueError("Each candidate must have a corresponding similarity score")
 
-    video_offsets = {filename: start for start, end, filename in ranges}
+    logger.info(
+        "Coarse search found %d candidates in %.1fs",
+        len(top_candidates),
+        perf_counter() - started_at,
+    )
 
+    started_at = perf_counter()
+    video_offsets = {filename: start for start, end, filename in ranges}
     ranked_matches = []
 
     for candidate, score in zip(top_candidates, top_scores):
@@ -119,14 +137,21 @@ def main():
         scene_idx = global_index - video_offsets[filename]
         ranked_matches.append((filename, scene_idx, float(score)))
 
+    logger.info(
+        "Mapped %d global indices to video scenes in %.1fs",
+        len(ranked_matches),
+        perf_counter() - started_at,
+    )
+
     ranked_matches.sort(key=lambda match: match[2], reverse=True)
 
     for filename, scene_idx, score in ranked_matches:
-        print(
-            f"candidate from {filename}, scene {scene_idx}, " f"similarity {score:.4f}"
-        )
+        logger.info("candidate from %s, scene %d, similarity score %.4f\n", filename,
+                    scene_idx, score)
 
+    start_at = perf_counter()
     __export_matches__(dataset_path, data, ranked_matches)
+    logger.info("Exporting matches took %.1fs", perf_counter() - start_at)
 
     return 0
 
@@ -178,7 +203,7 @@ def __matched_frames__(dataset_path, data, ranked_matches, use_fine_search=False
         if start < 0 or stop < start:
             raise ValueError(f"Invalid scene bounds for {filename}: {start}, {stop}")
 
-        frame_count = stop - start + 1
+        frame_count = stop - start
         frame_bytes = width * height * 3
 
         # Stream single frames unless fine_search needs a batch.
@@ -297,7 +322,8 @@ def __export_matches__(dataset_path, data, ranked_matches):
             print("No matched frames to export.")
             return
 
-        first_frame, fps, _ = first_match
+        first_frame, _, _ = first_match
+        output_fps = config["dataset_fps"]
         width, height = first_frame.size
         output_path = Path.cwd() / "debug_all_matches.mp4"
 
@@ -315,7 +341,7 @@ def __export_matches__(dataset_path, data, ranked_matches):
             "-video_size",
             f"{width}x{height}",
             "-framerate",
-            str(fps),
+            str(output_fps),
             "-i",
             "pipe:0",
             "-an",
@@ -337,15 +363,18 @@ def __export_matches__(dataset_path, data, ranked_matches):
         label_image = None
         frame_count = 0
 
+        output_position = Fraction(0)
+        half_frame = Fraction(1, 2)
+
         try:
             for frame, source_fps, score in chain((first_match,), matches):
-                # One output frame rate: reject mismatches rather than
-                # silently changing playback speed.
-                if not math.isclose(source_fps, fps, rel_tol=0, abs_tol=1e-6):
-                    raise ValueError(
-                        f"Mixed frame rates: {fps} and {source_fps}. "
-                        "Output needs explicit frame-rate conversion."
-                    )
+                source_rate = Fraction(str(source_fps)).limit_denominator(100_000)
+                output_position += output_fps / source_rate
+                target_count = int(output_position + half_frame)
+                copies = target_count - frame_count
+
+                if copies == 0:
+                    continue
 
                 if frame.size != (width, height):
                     frame = frame.resize((width, height), Image.Resampling.BILINEAR)
