@@ -93,7 +93,8 @@ class PysceneSBD(SBD):
         assert all(isinstance(c, int) for c in cut_indices), "Cut indices must be ints"
 
         boundaries = [0, *cut_indices, len(frames)]
-        return list(zip(boundaries[:-1], boundaries[1:]))
+        # stop - 1 so the end is inclusive like the other SBD methods
+        return [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
 
 from functools import lru_cache
 
@@ -154,13 +155,20 @@ class TransNetV2SBD(SBD):
         if not scenes:
             return [(0, len(binary) - 1)]
 
-        if cfg["fill_gaps"]:
+        if cfg.get("fill_gaps", True):
             for k in range(len(scenes) - 1):
                 scenes[k][1] = scenes[k + 1][0] - 1
             scenes[0][0] = 0
             scenes[-1][1] = len(binary) - 1
 
-        ret = [(int(s), int(e)) for s, e in scenes]
+        # A transition ending on the last frame leaves a one frame shot (start == end),
+        # which the rest of the pipeline rejects, so merge it into the previous shot.
+        ret = []
+        for s, e in scenes:
+            if e <= s and ret:
+                ret[-1] = (ret[-1][0], int(e))
+            else:
+                ret.append((int(s), int(e)))
 
         if config["debug"]:
             tqdm.write(f"transnetv2 scenes = {ret}")
@@ -232,19 +240,20 @@ class PysceneIntensitySBD(SBD):
             print(f"pyscene intensity cuts = {cut_indices}")
 
         boundaries = [0, *cut_indices, len(frames)]
-        return list(zip(boundaries[:-1], boundaries[1:]))
+        # stop - 1 so the end is inclusive like the other SBD methods
+        return [(start, stop - 1) for start, stop in zip(boundaries[:-1], boundaries[1:])]
 
 def SBD_init() -> SBD:
-    if config["SBD"]["method"] == "placeholder":
-        SBD_model = NaiveSBD()
-        return SBD_model
-    elif config["SBD"]["method"] == "pyscene_intensity":
-        SBD_model = PysceneIntensitySBD()
-        return SBD_model
-    elif config["SBD"]["method"] == "transnetv2":
-        SBD_model = TransNetV2SBD()
-        return SBD_model
+    method = config["SBD"]["method"]
+    logger.info("Using SBD method %r", method)
+    if method == "placeholder":
+        return NaiveSBD()
+    elif method == "pyscene":
+        return PysceneSBD()
+    elif method == "pyscene_intensity":
+        return PysceneIntensitySBD()
+    elif method == "transnetv2":
+        return TransNetV2SBD()
     else:
-        SBD_model = PysceneSBD()
-        logger.warning("Unknown SBD method %r, using pyscene instead", config["SBD"]["method"])
-        return SBD_model
+        logger.warning("Unknown SBD method %r, using pyscene instead", method)
+        return PysceneSBD()
