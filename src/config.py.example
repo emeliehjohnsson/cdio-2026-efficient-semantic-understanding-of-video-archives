@@ -24,27 +24,47 @@ config = {
     "debug": False,
     "do_semantic_scene_segmentation": False,
     "logging_path": "logfile.txt",
-    "max_num_threads": 2,
-    # SBD related settings
-    "SBD": {
-        "method": "pyscene",  # Valid choices: placeholder, pyscenedetect
-        "pyscene": {"threshold": 27, "min_scene_len": 25},
-    },
 
-    "max_frames_per_clip": 8,
-    "clip4clip_settings": {
-        "pooling_method": "meanpool"  # valid choices: seqTransf, meanpool
-    },
-
-    "scene_embedding": {
-        "method": "clip4clip",  # Valid choices: placeholder, clip4clip
-        "clip4clip": {
-            "pretrained_model_name": "PE-Core-B16-224",
-            "pretrained_vision_weights": "/our_checkpoints/T2VR/gpu_1_PE_fine_tune_B.pt",
+    #SBD related settings
+    "SBD":
+        {
+            "method": "pyscene", #Valid choices: placeholder, pyscene, pyscene_intensity, transnetv2
+            "pyscene":
+            {
+                "threshold": 27,
+                "min_scene_len": 25
+            },
+            "pyscene_intensity":
+            {
+                "threshold": 30.0,
+                "min_scene_len": 25,
+                "resize": (160, 90),
+                "adaptive": True, # adaptive:True, better with smooth transitions
+                "adaptive_threshold": 3.0,
+                "window_width": 2,
+                "min_content_val": 15.0
+            },
+            "transnetv2":
+            {
+                "weights": "/path/to/weights/transnetv2-pytorch-weights.pth",
+                "threshold": 0.5,
+                "fill_gaps": True, # make shots contiguous, transition frames go to the previous shot
+                "device": "cuda"
+            }
         },
-        "PE": {
-            "model_name": "PE-Core-B16-224",
-            "path_to_pretrained_encoder_weights": "/datasets/models/weights/PE-Core-B16-224.pt"
+    "scene_embedding":
+        {
+            "method": "clip4clip", #Valid choices: placeholder, clip4clip
+            "clip4clip":
+            {
+                "pretrained_model_name": "PE-Core-B16-224",
+                "pretrained_vision_weights": "/path/to/fine_tuned/checkpoint.pt"
+            },
+            "PE":
+            {
+                "model_name": "PE-Core-B16-224",
+                "path_to_pretrained_encoder_weights": "/path/to/weights/PE-Core-B16-224.pt"
+            }
         }
     },
 }
