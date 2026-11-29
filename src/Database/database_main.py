@@ -9,12 +9,15 @@ from config import config
 import os
 import numpy as np
 from contextlib import closing
+from tempfile import TemporaryDirectory
 from PIL import Image
 import json
 from SBD.SBD import SBD_init, SBD
 from scene_segmentation import scene_segmentation
 from embed_scene import embed_scene_init, VideoEncoder
-from Utils.read_video_frames import read_video_frame_batches
+from Utils.concatenate_videos import concatenate_videos
+from Utils.database_utils import convert_database, database_paths
+from Utils.video_splits import lock_split, read_split, split_output_paths
 import logging
 from Utils.read_video_frames import read_video_frame_batches, read_frame_count
 import time
@@ -31,21 +34,13 @@ logging.basicConfig(
 )  # 'a' adds to file, 'w' overwrites
 
 
-def __init_database_element__():
-    element = np.empty(1)
-    element.fill(-1)
-    return element
-
-
-def __write_database__(database: dict):
+def __write_database__(database: dict, path):
     def serialize_numpy(value):
         if isinstance(value, np.ndarray):
             return value.tolist()
         if isinstance(value, np.generic):
             return value.item()
         raise TypeError(f"Cannot serialize {type(value).__name__}")
-
-    path = config["json_database_path"]  # ok?
 
     logger.info("Writing database to %s (%d entries)", path, len(database))
     try:
@@ -72,6 +67,8 @@ def __boundary_detection(
     else:
         result = shot_index_list
 
+    # Detectors return inclusive ends. Encoding, storage and export use exclusive stops.
+    result = [(start, end + 1) for start, end in result]
     for start, stop in result:
         assert (
             0 <= start < stop <= len(frames)
@@ -91,17 +88,7 @@ def video_filenames(database_path, split_path=None):
     if split_path is None:
         return videos
 
-    with split_path.open(encoding="utf-8-sig") as split:
-        entries = [line.strip() for line in split if line.strip()]
-    if not entries:
-        raise ValueError(f"Video split is empty: {split_path}")
-
-    filenames = list(
-        dict.fromkeys(
-            entry if entry.lower().endswith(".mp4") else f"{entry}.mp4"
-            for entry in entries
-        )
-    )
+    filenames = [filename for _, filename in read_split(split_path).values()]
     video_names = set(videos)
     missing = [name for name in filenames if name not in video_names]
     if missing:
@@ -112,10 +99,67 @@ def video_filenames(database_path, split_path=None):
     return filenames
 
 
+def index_video(video_path, scene_embedding_model, sbd_model):
+    scenes = []
+    embeddings = []
+    frame_count = 0
+    with tqdm(total=read_frame_count(video_path), desc="decoding", unit="frame", leave=False) as progress:
+        with closing(read_video_frame_batches(
+            video_path, config["video_frame_ram_gb"], progress_bar=progress
+        )) as batches:
+            for frame_start, frames in batches:
+                try:
+                    progress.set_postfix(stage="SBD", scenes=len(scenes))
+                    boundaries = __boundary_detection(frames, sbd_model)
+                    progress.set_postfix(stage="embedding", scenes=len(scenes) + len(boundaries))
+                    batch_embeddings = scene_embedding_model.encode_video(boundaries, frames)
+                    assert len(batch_embeddings) == len(boundaries), "Embeddings and boundaries differ"
+                    scenes.extend((frame_start + start, frame_start + stop) for start, stop in boundaries)
+                    embeddings.extend(batch_embeddings)
+                    frame_count = frame_start + len(frames)
+                finally:
+                    frames.clear()
+    return scenes, embeddings, frame_count
+
+
+def build_split(split_path, filenames, scene_embedding_model, sbd_model):
+    video_path, database_path = split_output_paths(config, split_path)
+    video_path.parent.mkdir(parents=True, exist_ok=True)
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    original_dir = Path(config["database_path"])
+    source_paths = [original_dir / filename for filename in filenames]
+
+    with (
+        TemporaryDirectory(dir=video_path.parent) as video_dir,
+        TemporaryDirectory(dir=database_path.parent) as database_dir,
+    ):
+        staged_video = Path(video_dir) / video_path.name
+        with tqdm(source_paths, desc="Concatenating", unit="video") as progress:
+            source_videos = concatenate_videos(progress, staged_video, config["dataset_fps"])
+        scenes, embeddings, frame_count = index_video(staged_video, scene_embedding_model, sbd_model)
+        if frame_count != source_videos[-1][2]:
+            raise ValueError(f"Decoded {frame_count} frames but expected {source_videos[-1][2]}")
+
+        staged_database = Path(database_dir) / database_path.name
+        __write_database__({video_path.name: (scenes, embeddings, source_videos)}, staged_database)
+        staged_matrix, staged_index = convert_database(staged_database)
+        matrix_path, index_path = database_paths(database_path)
+
+        with lock_split(database_path, exclusive=True):
+            # Publish the index last so an interrupted replacement cannot expose mixed files.
+            index_path.unlink(missing_ok=True)
+            staged_video.replace(video_path)
+            staged_database.replace(database_path)
+            staged_matrix.replace(matrix_path)
+            staged_index.replace(index_path)
+
+    logger.info("Built split video %s and database %s", video_path, database_path)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build the scene embedding database.")
     parser.add_argument(
-        "--split", type=Path, help="Text file with one video ID or .mp4 filename per line."
+        "--split", type=Path, help="Concatenate and index the videos listed in this text file."
     )
     args = parser.parse_args()
 
@@ -135,74 +179,26 @@ def main():
         parser.error(str(error))
     if not filenames:
         parser.error(f"No MP4 videos found in {database_path}")
-    if config["debug"]:
+    if config["debug"] and args.split is None:
         filenames = filenames[:1]
 
     np.random.seed(config["seed"])
 
-    database = {}
-
     scene_embedding_model = embed_scene_init()
-    SBD_model = SBD_init()
-
-    file_bar = tqdm(
-        total=len(filenames), desc="Total Videos", unit="file", position=0
-    )
-    for filename in filenames:
-        file_bar.set_postfix_str(filename)
-        database[filename] = __init_database_element__()
-
-        video_path = os.path.join(database_path, filename)
-
-        scene_index_list = []
-        scene_embeddings = []
-
-        frame_bar = tqdm(
-            total=read_frame_count(video_path),
-            desc=filename,
-            unit="frame",
-            position=1,
-            leave=False,
-        )
-        frame_bar.set_postfix(stage="decoding", scenes=0)
-        with closing(
-            read_video_frame_batches(
-                video_path, config["video_frame_ram_gb"], progress_bar=frame_bar
-            )
-        ) as batches:
-            for frame_start, frames in batches:
-                try:
-                    frame_bar.set_postfix(stage="SBD", scenes=len(scene_index_list))
-                    boundaries = __boundary_detection(frames, SBD_model)
-                    frame_bar.set_postfix(
-                        stage="embedding",
-                        scenes=len(scene_index_list) + len(boundaries),
-                    )
-                    embeddings = scene_embedding_model.encode_video(boundaries, frames)
-                    assert len(embeddings) == len(
-                        boundaries
-                    ), f"Embeddings and boundaries have different len"
-                    # Modules use batch-local indexes; the database stores original indexes.
-                    scene_index_list.extend(
-                        (frame_start + start, frame_start + stop)
-                        for start, stop in boundaries
-                    )
-                    scene_embeddings.extend(embeddings)
-                    frame_bar.set_postfix(
-                        stage="decoding", scenes=len(scene_index_list)
-                    )
-                finally:
-                    # Release this batch before the decoder builds the next one.
-                    frames.clear()
-        frame_bar.close()
-        assert len(scene_index_list) == len(
-            scene_embeddings
-        ), f"Final check before storing"
-        database[filename] = (scene_index_list, scene_embeddings)
-        file_bar.update(1)
-
-    file_bar.close()
-    __write_database__(database)
+    sbd_model = SBD_init()
+    if args.split is not None:
+        build_split(args.split, filenames, scene_embedding_model, sbd_model)
+    else:
+        database = {}
+        with tqdm(total=len(filenames), desc="Total Videos", unit="file") as progress:
+            for filename in filenames:
+                progress.set_postfix_str(filename)
+                scenes, embeddings, _ = index_video(
+                    Path(database_path) / filename, scene_embedding_model, sbd_model
+                )
+                database[filename] = (scenes, embeddings)
+                progress.update(1)
+        __write_database__(database, config["json_database_path"])
 
     logger.info("Run finished in %.1fs", time.perf_counter() - start)
 

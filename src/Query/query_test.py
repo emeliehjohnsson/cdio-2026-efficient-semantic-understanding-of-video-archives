@@ -43,7 +43,7 @@ def shot_overlap(start, stop, source_start, source_stop):
 def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from config import config
-    from Utils.video_splits import read_split, split_output_paths
+    from Utils.video_splits import lock_split, read_split, split_output_paths
 
     settings = config["query_test"]
     split_path = settings.get("split_path")
@@ -56,7 +56,17 @@ def main():
         raise SystemExit(f"Could not read split {split_path}: {error}") from error
     queries = read_queries(split_videos, annotations_path)
     video_path, database_path = split_output_paths(config, split_path)
+    build_instruction = f"Build the split first with database_main.py --split {split_path}"
+    if not database_path.parent.is_dir():
+        raise SystemExit(build_instruction)
 
+    with lock_split(database_path):
+        if not video_path.is_file():
+            raise SystemExit(build_instruction)
+        evaluate_split(config, settings, split_videos, queries, video_path, database_path)
+
+
+def evaluate_split(config, settings, split_videos, queries, video_path, database_path):
     from query_main import (
         export_matches,
         rank_matches,
@@ -72,12 +82,12 @@ def main():
     try:
         stacked_embeddings, data, ranges = read_search_database(database_path, include_sources=True)
     except FileNotFoundError as error:
-        raise SystemExit(f"Build the split first with database_main.py --split {split_path}") from error
+        raise SystemExit(f"Build the split with database_main.py --split {settings['split_path']}") from error
     if set(data) != {video_path.name}:
         raise SystemExit(f"Expected only {video_path.name} in {database_path}")
     scenes, _, sources = data[video_path.name]
     if not sources or [video_id for video_id, _, _ in sources] != list(split_videos):
-        raise SystemExit(f"Source videos in {database_path} do not match {split_path}; rebuild the split")
+        raise SystemExit(f"Source videos in {database_path} differ from the configured split. Rebuild the split.")
     source_ranges = {video_id: (start, stop) for video_id, start, stop in sources}
 
     textencoder = text_embed_init()

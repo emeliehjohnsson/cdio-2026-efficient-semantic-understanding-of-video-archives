@@ -85,6 +85,31 @@ database building this should work without any issues, make sure to configure
 max_num_candidates_coarse_search to match the max number of videos that should
 be output.
 
+## Split retrieval evaluation
+
+Set `config["query_test"]["split_path"]` and `config["query_test"]["annotations_path"]`
+in `src/config.py`. The split lists one video ID per line, and each caption in the
+annotations JSON references a video through `image_id`. Use the same split file
+for both commands.
+
+```sh
+python3 src/Database/database_main.py --split /path/to/train.txt
+python3 src/Query/query_test.py
+```
+
+The build saves `<dataset_name>_<split stem>.mp4` in `concatenated_splits_dir` and
+adds the split stem to the names of the database files. In the dev container,
+`/concatenated_splits` is backed by `~/data/cdio2026/dataset/concatenated_splits`
+on the host. Create that host directory before opening the container.
+
+SBD processes the combined video in RAM-sized batches. Shots can span multiple
+source videos within a batch. The database records the frame range of each
+source video in the combined MP4. For each caption, the evaluator ranks shots by
+embedding similarity and reports the fraction of each shot's frames from the
+caption's source video as `overlap_score`. The last JSON line reports the mean
+across captions of their best overlap among the top 1, 5, and 10 shots. Set
+`config["query_test"]["export_dir"]` to export the ranked shots as MP4s.
+
 ## SBD dataset evaluation
 
 Run `python3 src/Database/SBD/SBD_test.py` after installing the requirements.

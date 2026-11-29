@@ -7,16 +7,10 @@ config["json_database_path"]. Rebuild while the query program is stopped.
 import argparse
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
-
-import sys
-from pathlib import Path
-
-sys.path.append(str(Path(__file__).resolve().parents[1]))
-
-from config import config
 
 
 def database_paths(json_database_path):
@@ -36,7 +30,8 @@ def convert_database(json_database_path):
     videos = {}
     row_count = 0
     embedding_dim = None
-    for filename, (scenes, rows, *source_ranges) in legacy_data.items():
+    for filename, entry in legacy_data.items():
+        scenes, rows, *source_ranges = entry
         if len(scenes) != len(rows):
             raise ValueError(f"{filename}: scene and embedding counts differ")
         if rows and embedding_dim is None:
@@ -61,7 +56,8 @@ def convert_database(json_database_path):
         matrix = np.lib.format.open_memmap(
             temp_matrix, mode="w+", dtype=np.float32, shape=(row_count, embedding_dim)
         )
-        for filename, (_, rows, *_) in legacy_data.items():
+        for filename, entry in legacy_data.items():
+            rows = entry[1]
             if not rows:
                 continue
             embeddings = np.asarray(rows, dtype=np.float32)
@@ -120,6 +116,9 @@ def read_database(json_database_path, *, mmap_mode=None, include_sources=False):
 
 
 def main():
+    sys.path.append(str(Path(__file__).resolve().parents[1]))
+    from config import config
+
     json_database_path = config["json_database_path"]
     matrix_path, index_path = convert_database(json_database_path)
 

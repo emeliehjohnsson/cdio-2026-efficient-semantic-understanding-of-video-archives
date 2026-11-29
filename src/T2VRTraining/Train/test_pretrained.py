@@ -119,6 +119,7 @@ def main():
     run_start = time.perf_counter()
     logger.info("Evaluation run started with config: %s", config)
     random.seed(config["seed"])
+    torch.manual_seed(config["seed"])
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info("Device: %s", device)
@@ -133,65 +134,74 @@ def main():
     assert split_path.is_file(), f"Training split not found: {split_path}"
     assert config["batch_size"] > 0, "batch_size must be positive"
 
-    model, _ = get_model()
-
-    logger.info("Loading checkpoint from %s", checkpoint_path)
-    checkpoint = torch.load(
-        checkpoint_path,
-        map_location="cpu",
-        weights_only=True,
+    logger.info(
+        "Initializing the base model from %s",
+        config["path_to_pretrained_encoder_weights"],
     )
-    assert "model_state_dict" in checkpoint, "Checkpoint is missing model_state_dict"
-    assert "epoch" in checkpoint, "Checkpoint is missing epoch"
-    assert "validation_metrics" in checkpoint, "Checkpoint is missing validation_metrics"
+    model, _ = get_model()
+    model.to(device).eval()
 
-    model.load_state_dict(checkpoint["model_state_dict"])
-
-    model = model.to(device)
-    model.eval()
-
-    logger.info("Loaded checkpoint from epoch %s", checkpoint["epoch"])
-    logger.info("Checkpoint validation metrics: %s", checkpoint["validation_metrics"])
-
-    # Build the temporary frame database ONCE and share it between both splits.
     logger.info("Loading or building video database: %s", config["npy_database_path"])
     video_db = VideoDatabase(model_dim=model.image_dim, transform=model.preprocess)
-    logger.info("Video database ready")
-    logger.info("Reading training split from %s", split_path)
-    with open(split_path, encoding="utf-8") as f:
-        train_split = [line.strip() for line in f if line.strip()]
-    assert train_split, f"Training split is empty: {split_path}"
-    logger.info("Creating dataset from training split")
-    full_train_dataset = T2VRDataset(video_db, train_split)
-    logger.info("Using the validation subset of the training split for evaluation")
-    num_validation = config["num_validation_videos"]
-    assert isinstance(num_validation, int) and 0 < num_validation <= len(full_train_dataset), (
-        f"num_validation_videos must be between 1 and {len(full_train_dataset)}"
-    )
-
-    _, validation_dataset = random_split(
-        full_train_dataset,
-        [
-            len(full_train_dataset) - num_validation,
-            num_validation,
-        ],
-        generator=torch.Generator().manual_seed(config.get("seed", config["seed"])),
-    )
-
-    logger.info("Creating evaluation dataloader: %d videos", len(validation_dataset))
-    validation_dataloader = DataLoader(
-        validation_dataset,
-        batch_size=config["batch_size"],
-        shuffle=False,
-        collate_fn=collate_t2vr,
-        num_workers=0,
-        pin_memory=device.type == "cuda",
-        drop_last=False,
-    )
     try:
-        test(validation_dataloader, model)
+        logger.info("Reading training split from %s", split_path)
+        with split_path.open(encoding="utf-8") as f:
+            train_split = [line.strip() for line in f if line.strip()]
+        assert train_split, f"Training split is empty: {split_path}"
+        full_train_dataset = T2VRDataset(video_db, train_split)
+        num_validation = config["num_validation_videos"]
+        assert isinstance(num_validation, int) and 0 < num_validation <= len(full_train_dataset), (
+            f"num_validation_videos must be between 1 and {len(full_train_dataset)}"
+        )
+
+        _, validation_dataset = random_split(
+            full_train_dataset,
+            [len(full_train_dataset) - num_validation, num_validation],
+            generator=torch.Generator().manual_seed(config["seed"]),
+        )
+        logger.info("Creating evaluation dataloader: %d videos", len(validation_dataset))
+        validation_dataloader = DataLoader(
+            validation_dataset,
+            batch_size=config["batch_size"],
+            shuffle=False,
+            collate_fn=collate_t2vr,
+            num_workers=0,
+            pin_memory=device.type == "cuda",
+            drop_last=False,
+        )
+
+        logger.info("Evaluating the base model")
+        base_metrics = test(validation_dataloader, model)
+
+        logger.info("Loading fine-tuned checkpoint from %s", checkpoint_path)
+        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        assert "model_state_dict" in checkpoint, "Checkpoint is missing model_state_dict"
+        assert "epoch" in checkpoint, "Checkpoint is missing epoch"
+        assert "validation_metrics" in checkpoint, "Checkpoint is missing validation_metrics"
+        model.load_state_dict(checkpoint["model_state_dict"])
+        logger.info("Loaded fine-tuned checkpoint from epoch %s", checkpoint["epoch"])
+        logger.info("Checkpoint validation metrics: %s", checkpoint["validation_metrics"])
+        del checkpoint
+
+        logger.info("Evaluating the fine-tuned model")
+        fine_tuned_metrics = test(validation_dataloader, model)
     finally:
         video_db.close()
+
+    lines = [
+        f"Validation recall over {num_validation} videos",
+        f"{'Metric':<8}{'Base':>10}{'Fine-tuned':>14}{'Change':>13}",
+    ]
+    for k in (1, 5, 10):
+        metric = f"R@{k}"
+        base = base_metrics[f"R{k}"]
+        fine_tuned = fine_tuned_metrics[f"R{k}"]
+        change = f"{fine_tuned - base:+.2f} pp"
+        lines.append(f"{metric:<8}{base:>9.2f}%{fine_tuned:>13.2f}%{change:>13}")
+
+    comparison = "\n".join(lines)
+    print(comparison)
+    logger.info("\n%s", comparison)
     logger.info("Evaluation run finished in %.1fs", time.perf_counter() - run_start)
 
 

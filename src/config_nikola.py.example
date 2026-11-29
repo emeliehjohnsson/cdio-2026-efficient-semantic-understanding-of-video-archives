@@ -10,6 +10,7 @@ config = {
     # ----------------------------
     "database_path": "/datasets/dataset/MSRVTT/videos/all",
     "json_database_path": f"/workspaces/app/DB/database_{dataset_name}.json",
+    "concatenated_splits_dir": "/concatenated_splits",
     "model_dir": "/datasets/models/perception_models/",
     # ----------------------------
     # Run settings

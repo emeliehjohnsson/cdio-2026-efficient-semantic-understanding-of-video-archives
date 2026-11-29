@@ -127,7 +127,7 @@ def main():
 def __matched_frames__(dataset_path, data, ranked_matches, use_fine_search=False):
     """Yield (PIL frame, FPS, score), seeking directly to each scene.
 
-    Assumes constant FPS and zero-based, inclusive scene boundaries.
+    Assumes constant FPS and zero-based, half-open scene boundaries.
     Normal export streams individual frames.
     Fine search uses RAM-bounded batches.
     """
