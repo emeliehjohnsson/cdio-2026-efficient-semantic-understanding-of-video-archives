@@ -17,7 +17,9 @@ from scene_segmentation import scene_segmentation
 from embed_scene import embed_scene_init, VideoEncoder
 from Utils.concatenate_videos import concatenate_videos
 from Utils.database_utils import convert_database, database_paths
-from Utils.video_splits import lock_split, read_split, split_output_paths
+from Utils.video_splits import (
+    cached_source_ranges, file_stamp, lock_split, read_split, split_output_paths,
+)
 import logging
 from Utils.read_video_frames import read_video_frame_batches, read_frame_count
 import time
@@ -128,30 +130,56 @@ def build_split(split_path, filenames, scene_embedding_model, sbd_model):
     database_path.parent.mkdir(parents=True, exist_ok=True)
     original_dir = Path(config["database_path"])
     source_paths = [original_dir / filename for filename in filenames]
+    source_ids = [source.stem for source in source_paths]
+    fps = config["dataset_fps"]
+    timing = config["concatenated_split_timing"]
+    inputs = {
+        "sources": [[str(source.resolve()), file_stamp(source)] for source in source_paths],
+        "fps": fps,
+        "timing": timing,
+    }
+    manifest_path = video_path.with_suffix(".sources.json")
+    matrix_path, index_path = database_paths(database_path)
 
     with (
+        lock_split(manifest_path, exclusive=True),
         TemporaryDirectory(dir=video_path.parent) as video_dir,
         TemporaryDirectory(dir=database_path.parent) as database_dir,
     ):
-        staged_video = Path(video_dir) / video_path.name
-        with tqdm(source_paths, desc="Concatenating", unit="video") as progress:
-            source_videos = concatenate_videos(
-                progress, staged_video, config["dataset_fps"],
-                timing=config.get("concatenated_split_timing"),
-            )
-        scenes, embeddings, frame_count = index_video(staged_video, scene_embedding_model, sbd_model)
+        source_videos = cached_source_ranges(video_path, manifest_path, index_path, inputs, source_ids)
+        if source_videos is None:
+            index_input = Path(video_dir) / video_path.name
+            with tqdm(source_paths, desc="Concatenating", unit="video") as progress:
+                source_videos = concatenate_videos(progress, index_input, fps, timing=timing)
+        else:
+            index_input = video_path
+            if not manifest_path.exists():
+                logger.info("Using the configured timing mode for this legacy split's manifest")
+            logger.info("Reusing concatenated split video %s", video_path)
+            print(f"Reusing concatenated split video {video_path}", flush=True)
+
+        scenes, embeddings, frame_count = index_video(index_input, scene_embedding_model, sbd_model)
         if frame_count != source_videos[-1][2]:
             raise ValueError(f"Decoded {frame_count} frames but expected {source_videos[-1][2]}")
+
+        staged_manifest = Path(video_dir) / manifest_path.name
+        with staged_manifest.open("w", encoding="utf-8") as file:
+            json.dump({
+                "inputs": inputs,
+                "video": file_stamp(index_input),
+                "source_videos": source_videos,
+            }, file, separators=(",", ":"))
 
         staged_database = Path(database_dir) / database_path.name
         __write_database__({video_path.name: (scenes, embeddings, source_videos)}, staged_database)
         staged_matrix, staged_index = convert_database(staged_database)
-        matrix_path, index_path = database_paths(database_path)
 
         with lock_split(database_path, exclusive=True):
             # Publish the index last so an interrupted replacement cannot expose mixed files.
             index_path.unlink(missing_ok=True)
-            staged_video.replace(video_path)
+            if index_input != video_path:
+                index_input.replace(video_path)
+            staged_manifest.replace(manifest_path)
             staged_database.replace(database_path)
             staged_matrix.replace(matrix_path)
             staged_index.replace(index_path)

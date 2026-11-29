@@ -106,6 +106,11 @@ adds the split stem to the names of the database files. In the dev container,
 `/concatenated_splits` is backed by `~/data/cdio2026/dataset/concatenated_splits`
 on the host. Create that host directory before opening the container.
 
+The build reuses the combined MP4 when its ordered clips and concatenation
+settings match the saved `.sources.json` file. It still reruns SBD and embedding.
+For an older build, the builder can recover clip ranges from the existing
+database index and uses the configured timing mode when saving the manifest.
+
 SBD processes the combined video in RAM-sized batches. Shots can span multiple
 source videos within a batch. The database records the frame range of each
 source video in the combined MP4. For each caption, the evaluator ranks shots by
