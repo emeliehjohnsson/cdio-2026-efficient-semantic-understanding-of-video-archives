@@ -36,12 +36,13 @@ logging.basicConfig(filename=config["logging_path"],
                      format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
                      filemode='w') # 'a' adds to file, 'w' overwrites
 
-def read_search_database():
-    database_path = config["json_database_path"]
+def read_search_database(database_path=None, *, include_sources=False):
+    if database_path is None:
+        database_path = config["json_database_path"]
     logger.info("Reading database for %s", database_path)
 
     started_at = perf_counter()
-    stacked_embeddings, data, ranges = read_database(database_path)
+    stacked_embeddings, data, ranges = read_database(database_path, include_sources=include_sources)
     logger.info(
         "Loaded %d embeddings from %d videos in %.1fs",
         len(stacked_embeddings),
@@ -51,9 +52,10 @@ def read_search_database():
     return stacked_embeddings, data, ranges
 
 
-def rank_matches(stacked_embeddings, text_embedding, ranges):
+def rank_matches(stacked_embeddings, text_embedding, ranges, *, num_candidates=None):
     """Return (filename, local scene index, score) in descending score order."""
-    num_candidates = config["num_candidates_coarse_search"]
+    if num_candidates is None:
+        num_candidates = config["num_candidates_coarse_search"]
     if num_candidates <= 0:
         raise ValueError("num_candidates_coarse_search must be positive")
     started_at = perf_counter()

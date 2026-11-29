@@ -26,7 +26,7 @@ def database_paths(json_database_path):
 
 
 def convert_database(json_database_path):
-    """Convert {filename: [scene_bounds, embeddings]} without changing the source."""
+    """Convert scene bounds, embeddings and optional source video ranges."""
 
     source = Path(json_database_path)
     matrix_path, index_path = database_paths(source)
@@ -36,7 +36,7 @@ def convert_database(json_database_path):
     videos = {}
     row_count = 0
     embedding_dim = None
-    for filename, (scenes, rows) in legacy_data.items():
+    for filename, (scenes, rows, *source_ranges) in legacy_data.items():
         if len(scenes) != len(rows):
             raise ValueError(f"{filename}: scene and embedding counts differ")
         if rows and embedding_dim is None:
@@ -44,6 +44,9 @@ def convert_database(json_database_path):
 
         end = row_count + len(rows)
         videos[filename] = {"start": row_count, "stop": end, "scenes": scenes}
+        if source_ranges:
+            source_videos, = source_ranges
+            videos[filename]["source_videos"] = source_videos
         row_count = end
 
     if row_count == 0 or not embedding_dim:
@@ -58,7 +61,7 @@ def convert_database(json_database_path):
         matrix = np.lib.format.open_memmap(
             temp_matrix, mode="w+", dtype=np.float32, shape=(row_count, embedding_dim)
         )
-        for filename, (_, rows) in legacy_data.items():
+        for filename, (_, rows, *_) in legacy_data.items():
             if not rows:
                 continue
             embeddings = np.asarray(rows, dtype=np.float32)
@@ -81,7 +84,7 @@ def convert_database(json_database_path):
     return matrix_path, index_path
 
 
-def read_database(json_database_path, *, mmap_mode=None):
+def read_database(json_database_path, *, mmap_mode=None, include_sources=False):
     """Return (matrix, legacy-compatible video data, global row ranges)."""
     matrix_path, index_path = database_paths(json_database_path)
     with index_path.open(encoding="utf-8") as fp:
@@ -104,6 +107,8 @@ def read_database(json_database_path, *, mmap_mode=None):
         # Keep data[filename][0][scene_idx] usable by the exporter.
         # The embedding slice is a view into the shared matrix.
         data[filename] = (scenes, matrix[start:stop])
+        if include_sources:
+            data[filename] += (video.get("source_videos"),)
         if start < stop:
             ranges.append((start, stop, filename))
         offset = stop

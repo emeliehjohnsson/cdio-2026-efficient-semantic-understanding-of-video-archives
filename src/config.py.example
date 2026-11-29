@@ -4,6 +4,7 @@
 dataset_name = "MSRVTT"
 
 config = {
+    "dataset_name": dataset_name,
     # ----------------------------
     # Paths
     # ----------------------------

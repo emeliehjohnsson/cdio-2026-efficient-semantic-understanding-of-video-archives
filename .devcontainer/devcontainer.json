@@ -14,6 +14,7 @@
 	"mounts": [
   		"source=${localEnv:HOME}/data/cdio2026,target=/datasets,type=bind,readonly",
   		"source=${localEnv:HOME}/data/cdio2026/dataset/decoded_frames,target=/decoded_frames,type=bind",
+		"source=${localEnv:HOME}/data/cdio2026/dataset/concatenated_splits,target=/concatenated_splits,type=bind",
   		"source=${localEnv:HOME}/data/cdio2026/models/weights/our_checkpoints,target=/our_checkpoints,type=bind"
 	],
 	"customizations": {
