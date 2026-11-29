@@ -17,10 +17,16 @@ import tempfile
 from fractions import Fraction
 from time import perf_counter
 
+from concurrent.futures import ThreadPoolExecutor
+from tempfile import TemporaryDirectory
+
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from config import config
 from Utils.read_video_frames import read_video_frame_batches, read_video_metadata
+
+from Utils.database_utils import read_database
+
 
 logger = logging.getLogger(__name__)
 
@@ -30,19 +36,19 @@ logging.basicConfig(filename=config["logging_path"],
                      format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
                      filemode='w') # 'a' adds to file, 'w' overwrites
 
-
-
 def __read_database__():
-    logger.info(f"Reading database from {config["json_database_path"]}")
-
     database_path = config["json_database_path"]
-    assert os.path.isfile(database_path), f"Database file not found: {database_path}"
-    with open(database_path, "r") as fp:
-        data = json.load(fp)
+    logger.info("Reading database for %s", database_path)
 
-    assert len(data) > 0, f"Database is empty: {database_path}"
-    return data
-
+    started_at = perf_counter()
+    stacked_embeddings, data, ranges = read_database(database_path)
+    logger.info(
+        "Loaded %d embeddings from %d videos in %.1fs",
+        len(stacked_embeddings),
+        len(data),
+        perf_counter() - started_at,
+    )
+    return stacked_embeddings, data, ranges
 
 def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
     i = bisect_right(ranges, (index, float("inf"), "")) - 1
@@ -58,55 +64,18 @@ def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
 def main():
     dataset_path = config["database_path"]
     assert os.path.isdir(dataset_path), f"Path to database not found: {dataset_path}"
-    directory = os.fsencode(dataset_path)
 
     textencoder = text_embed_init()
-    data = __read_database__()
 
-    query = input(f"{config["query_message"]}: ")
+    stacked_embeddings, data, ranges = __read_database__()
+
+    query = input(f"{config['query_message']}: ")
+
     assert len(query) > 0, "Query must not be empty"
+
     print(f"your query: {query}")
 
     text_embedding = textencoder.encode_query(query)
-
-    started_at = perf_counter()
-    stacked_embeddings = None
-    embedding_blocks = []
-    ranges = []
-    offset = 0
-
-
-    data_dir = [os.listdir(directory)[0]]
-    if not config["debug"]:
-        data_dir = os.listdir(directory)
-
-    for file in data_dir:
-        filename = os.fsdecode(file)
-        if filename.startswith("._") or not filename.lower().endswith(".mp4"):
-            continue
-
-        assert filename in data, f"{filename} was not found in the database"
-
-        embeddings = np.asarray(data[filename][1], dtype=np.float32)
-        if len(embeddings) == 0:
-            continue
-
-        end = offset + len(embeddings)
-        embedding_blocks.append(embeddings)
-        ranges.append((offset, end, filename))
-        offset = end
-
-    if not embedding_blocks:
-        logger.info("No scene embeddings to search")
-        return
-
-    stacked_embeddings = np.concatenate(embedding_blocks, axis=0)
-    logger.info(
-        "Stacked %d embeddings from %d videos in %.1fs",
-        offset,
-        len(ranges),
-        perf_counter() - started_at,
-    )
 
     started_at = perf_counter()
 
@@ -314,115 +283,88 @@ def __matched_frames__(dataset_path, data, ranked_matches, use_fine_search=False
                 process.wait()
 
 
-def __export_matches__(dataset_path, data, ranked_matches):
-    """Stream ranked scenes into one MP4 without buffering whole videos."""
-    with closing(__matched_frames__(dataset_path, data, ranked_matches)) as matches:
-        first_match = next(matches, None)
-        if first_match is None:
-            print("No matched frames to export.")
-            return
+def __export_matches__(dataset_path, data, ranked_matches, workers=config["num_candidates_coarse_search"]):
+    output_path = Path.cwd() / "debug_all_matches.mp4"
+    output_fps = config["dataset_fps"]
+    width, height = 1280, 720
+    dataset_path = Path(dataset_path).resolve()
 
-        first_frame, _, _ = first_match
-        output_fps = config["dataset_fps"]
-        width, height = first_frame.size
-        output_path = Path.cwd() / "debug_all_matches.mp4"
+    fps_by_video = {}
+    jobs = []
 
-        command = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-y",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-video_size",
-            f"{width}x{height}",
-            "-framerate",
-            str(output_fps),
-            "-i",
-            "pipe:0",
-            "-an",
-            "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            str(output_path),
-        ]
+    for rank, (filename, scene_idx, score) in enumerate(ranked_matches):
+        start, stop = map(int, data[filename][0][scene_idx])
+        if not 0 <= start <= stop:
+            raise ValueError(f"{filename}: invalid scene bounds {start}-{stop}")
+        if start == stop:
+            continue
 
-        process = subprocess.Popen(command, stdin=subprocess.PIPE)
-        previous_label = None
-        label_image = None
-        frame_count = 0
+        video_path = dataset_path / filename
+        if filename not in fps_by_video:
+            fps = float(read_video_metadata(str(video_path)).fps)
+            if not math.isfinite(fps) or fps <= 0:
+                raise ValueError(f"Invalid FPS for {filename}: {fps}")
+            fps_by_video[filename] = fps
 
-        output_position = Fraction(0)
-        half_frame = Fraction(1, 2)
+        jobs.append((rank, video_path, start, stop, fps_by_video[filename], score))
 
-        try:
-            for frame, source_fps, score in chain((first_match,), matches):
-                source_rate = Fraction(str(source_fps)).limit_denominator(100_000)
-                output_position += output_fps / source_rate
-                target_count = int(output_position + half_frame)
-                copies = target_count - frame_count
+    if not jobs:
+        print("No matched frames to export.")
+        return
 
-                if copies == 0:
-                    continue
+    with TemporaryDirectory(dir=output_path.parent) as temp_dir:
+        workdir = Path(temp_dir)
 
-                if frame.size != (width, height):
-                    frame = frame.resize((width, height), Image.Resampling.BILINEAR)
+        def encode_scene(job):
+            rank, video_path, start, stop, fps, score = job
+            label = f"scene_{rank:06d}.txt"
+            clip = f"scene_{rank:06d}.mp4"
+            (workdir / label).write_text(f"Similarity: {score:.4f}", encoding="utf-8")
 
-                if frame.mode != "RGB":
-                    frame = frame.convert("RGB")
+            filters = (
+                f"trim=end_frame={stop - start},setpts=PTS-STARTPTS,"
+                f"fps={output_fps},"
+                f"scale={width}:{height}:force_original_aspect_ratio=decrease:"
+                "force_divisible_by=2,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+                f"drawtext=textfile={label}:x=7:y=7:fontsize=18:"
+                "fontcolor=white:box=1:boxcolor=black:boxborderw=5"
+            )
 
-                # Render the label once per score, rather than every frame.
-                label = f"Similarity: {score:.4f}"
-                if label != previous_label:
-                    probe = ImageDraw.Draw(frame)
-                    left, top, right, bottom = probe.textbbox((0, 0), label)
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "1",
+                    "-ss", f"{start / fps:.12f}", "-noautorotate",
+                    "-threads:v", "1", "-i", str(video_path),
+                    "-map", "0:v:0", "-an", "-vf", filters,
+                    "-c:v", "libx264", "-threads:v", "1",
+                    "-preset", "ultrafast", "-crf", "18",
+                    "-pix_fmt", "yuv420p", clip,
+                ],
+                cwd=workdir,
+                check=True,
+            )
+            return clip
 
-                    label_image = Image.new(
-                        "RGB",
-                        (right - left + 10, bottom - top + 10),
-                        "black",
-                    )
-                    ImageDraw.Draw(label_image).text(
-                        (5 - left, 5 - top),
-                        label,
-                        fill="white",
-                    )
-                    previous_label = label
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            clips = list(pool.map(encode_scene, jobs))
 
-                frame.paste(label_image, (7, 7))
-                process.stdin.write(frame.tobytes())
-                frame_count += 1
+        (workdir / "clips.txt").write_text(
+            "".join(f"file '{clip}'\n" for clip in clips),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-nostdin",
+                "-f", "concat", "-i", "clips.txt",
+                "-c", "copy", "joined.mp4",
+            ],
+            cwd=workdir,
+            check=True,
+        )
+        (workdir / "joined.mp4").replace(output_path)
 
-            process.stdin.close()
-            return_code = process.wait()
-
-            if return_code:
-                raise subprocess.CalledProcessError(return_code, command)
-
-        finally:
-            # Kill before closing the pipe on failure, avoiding a blocked
-            # flush if the encoder is no longer consuming input.
-            if process.poll() is None:
-                logger.info("process.poll() is None")
-                process.kill()
-            try:
-                if not process.stdin.closed:
-                    process.stdin.close()
-            finally:
-                process.wait()
-
-        print(f"Saved {frame_count} frames to: {output_path}")
+    print(f"Saved {len(clips)} matched scenes to: {output_path}")
 
 
 if __name__ == "__main__":
