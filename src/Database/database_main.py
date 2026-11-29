@@ -173,6 +173,8 @@ def main():
         split_path = config.get("query_test", {}).get("split_path")
         if not split_path:
             parser.error('--use_split requires config["query_test"]["split_path"].')
+        if config.get("concatenated_split_timing") not in ("frames", "playback_speed"):
+            parser.error('Set concatenated_split_timing to "frames" or "playback_speed" in src/config.py.')
 
     param = {
         "data_dir": Path(Path.cwd()),

@@ -34,7 +34,7 @@ def concatenate_videos(sources, output_path, fps, *, timing):
     if timing == "frames":
         frame_filter = f"settb={1 / fps},setpts=N,fps={fps}"
     elif timing == "playback_speed":
-        frame_filter = f"setpts=PTS-STARTPTS,fps={fps}"
+        frame_filter = f"setpts=PTS-STARTPTS,fps={fps}:eof_action=pass"
     else:
         raise ValueError('Set concatenated_split_timing to "frames" or "playback_speed" in src/config.py')
 

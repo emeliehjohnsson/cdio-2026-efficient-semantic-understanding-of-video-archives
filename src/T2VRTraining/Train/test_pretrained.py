@@ -3,15 +3,18 @@ import logging
 from pathlib import Path
 import time
 
-sys.path.append(str(Path(__file__).resolve().parents[1]))
+TRAINING_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TRAINING_DIR))
+sys.path.append(str(TRAINING_DIR.parent))
 
 from config import config
 
-from torch.utils.data import DataLoader, random_split
+from torch.utils.data import DataLoader
 from torch.nn import functional as F
 
 from Utils.T2VRdataset import VideoDatabase, T2VRDataset, collate_t2vr
 from Utils.modelloading import get_model
+from Utils.video_splits import read_split
 import torch
 import random
 
@@ -130,9 +133,11 @@ def main():
     )
 
     assert checkpoint_path.is_file(), f"Checkpoint not found: {checkpoint_path}"
-    split_path = Path(config["dataset_path_to_training_split"])
-    assert split_path.is_file(), f"Training split not found: {split_path}"
     assert config["batch_size"] > 0, "batch_size must be positive"
+
+    split_path = config["dataset_path_to_test_split"]
+    logger.info("Reading test split from %s", split_path)
+    test_video_ids = list(read_split(split_path))
 
     logger.info(
         "Initializing the base model from %s",
@@ -144,24 +149,10 @@ def main():
     logger.info("Loading or building video database: %s", config["npy_database_path"])
     video_db = VideoDatabase(model_dim=model.image_dim, transform=model.preprocess)
     try:
-        logger.info("Reading training split from %s", split_path)
-        with split_path.open(encoding="utf-8") as f:
-            train_split = [line.strip() for line in f if line.strip()]
-        assert train_split, f"Training split is empty: {split_path}"
-        full_train_dataset = T2VRDataset(video_db, train_split)
-        num_validation = config["num_validation_videos"]
-        assert isinstance(num_validation, int) and 0 < num_validation <= len(full_train_dataset), (
-            f"num_validation_videos must be between 1 and {len(full_train_dataset)}"
-        )
-
-        _, validation_dataset = random_split(
-            full_train_dataset,
-            [len(full_train_dataset) - num_validation, num_validation],
-            generator=torch.Generator().manual_seed(config["seed"]),
-        )
-        logger.info("Creating evaluation dataloader: %d videos", len(validation_dataset))
-        validation_dataloader = DataLoader(
-            validation_dataset,
+        test_dataset = T2VRDataset(video_db, test_video_ids)
+        logger.info("Creating test dataloader for %d videos", len(test_dataset))
+        test_dataloader = DataLoader(
+            test_dataset,
             batch_size=config["batch_size"],
             shuffle=False,
             collate_fn=collate_t2vr,
@@ -171,7 +162,7 @@ def main():
         )
 
         logger.info("Evaluating the base model")
-        base_metrics = test(validation_dataloader, model)
+        base_metrics = test(test_dataloader, model)
 
         logger.info("Loading fine-tuned checkpoint from %s", checkpoint_path)
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
@@ -184,12 +175,12 @@ def main():
         del checkpoint
 
         logger.info("Evaluating the fine-tuned model")
-        fine_tuned_metrics = test(validation_dataloader, model)
+        fine_tuned_metrics = test(test_dataloader, model)
     finally:
         video_db.close()
 
     lines = [
-        f"Validation recall over {num_validation} videos",
+        f"Test recall over {len(test_video_ids)} videos from {split_path}",
         f"{'Metric':<8}{'Base':>10}{'Fine-tuned':>14}{'Change':>13}",
     ]
     for k in (1, 5, 10):

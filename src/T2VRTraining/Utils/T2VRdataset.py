@@ -2,7 +2,6 @@ import sys
 from pathlib import Path
 import os
 from PIL import Image
-import re
 import json
 import shutil
 import tempfile
@@ -247,8 +246,10 @@ class T2VRDataset(Dataset):
         self.captions = self.__get_split_captions(split)
 
     def __get_split_indices(self, split: list[str]) -> list[int]:
-        # assumes suffix == video index
-        return [int(re.search(r"\d+$", name).group()) for name in split]  # type: ignore
+        try:
+            return [self.video_db.video_to_index[video_id] for video_id in split]
+        except KeyError as error:
+            raise ValueError(f"Video ID {error.args[0]!r} is missing from the video database") from error
 
     def __get_split_captions(self, split: list[str]) -> list[list[str]]:
         captions_by_video = {video_id: [] for video_id in split}

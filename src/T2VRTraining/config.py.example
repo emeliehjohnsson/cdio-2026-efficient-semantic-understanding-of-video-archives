@@ -1,11 +1,15 @@
 # Copy this file and name it config.py then fill in your own paths.
 # This file handles run settings and paths.
 
+dataset_base_path = "/datasets/dataset/MSRVTT"
+
 config =  \
 {
     # ----------------------------
     # Paths
     # ----------------------------
+    # Use the same split file as query_test.split_path in src/config.py.
+    "dataset_path_to_test_split": f"{dataset_base_path}/structured-symlinks/val_list_jsfusion.txt",
     "database_path": "/path/to/dataset/BBC/Videos",
     "json_database_path": "/path/to/DB/database.json",
     "model_dir": "/path/to/models",
