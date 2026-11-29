@@ -76,7 +76,7 @@ def main():
     offset = 0
 
 
-    data_dir = [os.listdir(directory)[1]]
+    data_dir = [os.listdir(directory)[0]]
     if not config["debug"]:
         data_dir = os.listdir(directory)
 
