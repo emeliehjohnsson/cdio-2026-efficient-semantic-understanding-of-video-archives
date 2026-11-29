@@ -12,6 +12,7 @@ RUN apt-get update \
         ffmpeg \
         libgl1 \
         libglib2.0-0 \
+        tmux \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements_docker.txt /tmp/requirements_docker.txt

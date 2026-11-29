@@ -2,6 +2,7 @@ numpy
 Pillow
 opencv-python
 scenedetect
+transnetv2-pytorch
 
 torch==2.5.1
 torchvision==0.20.1
@@ -13,6 +14,7 @@ timm
 huggingface-hub
 ftfy
 regex
+git+https://github.com/luyug/GradCache.git
 tqdm
 
 insightface==2.1

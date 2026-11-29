@@ -108,7 +108,7 @@ def frames_per_batch(metadata, ram_gb):
     return count
 
 
-def read_video_frames(video_path, metadata=None):
+def read_video_frames(video_path, metadata=None, raw_frames=False):
     """Yield every frame as an RGB PIL image, in decoder order.
 
     Images wider or taller than 256 pixels are resized to exactly 256x256 using
@@ -142,17 +142,20 @@ def read_video_frames(video_path, metadata=None):
                 break
             if len(data) != frame_size:
                 raise RuntimeError("FFmpeg returned an incomplete frame")
-            if metadata.processed_size != (metadata.width, metadata.height):
-                pixels = np.frombuffer(data, dtype=np.uint8).reshape(
-                    metadata.height, metadata.width, 3
-                )
-                pixels = cv2.resize(
-                    pixels, metadata.processed_size, interpolation=cv2.INTER_LINEAR
-                )
-                frame = Image.fromarray(pixels)
-                del pixels
-            else:
+            if raw_frames:
                 frame = Image.frombytes("RGB", (metadata.width, metadata.height), bytes(data))
+            else:
+                if metadata.processed_size != (metadata.width, metadata.height):
+                    pixels = np.frombuffer(data, dtype=np.uint8).reshape(
+                        metadata.height, metadata.width, 3
+                    )
+                    pixels = cv2.resize(
+                        pixels, metadata.processed_size, interpolation=cv2.INTER_LINEAR
+                    )
+                    frame = Image.fromarray(pixels)
+                    del pixels
+                else:
+                    frame = Image.frombytes("RGB", (metadata.width, metadata.height), bytes(data))
             del data, chunk
             yield frame
             del frame

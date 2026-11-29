@@ -13,6 +13,8 @@ sys.path.append(str(config["model_dir"]))
 import core.vision_encoder.pe as pe
 import core.vision_encoder.transforms as transforms
 
+from T2VRTraining.Utils.modelloading import Clip4Clip
+
 class TextEncoder(ABC):
     @property
     @abstractmethod
@@ -27,13 +29,32 @@ class Clip4ClipTextEncoder(TextEncoder):
     def __init__(self, model_name="PE-Core-T16-384", checkpoint_path=config["scene_embedding"]["clip4clip"]["pretrained_vision_weights"], device=None):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
 
-        self.model = pe.CLIP.from_config(model_name, pretrained=True, checkpoint_path=str(checkpoint_path)).to(self.device)
+        checkpoint = torch.load(
+            checkpoint_path,
+            map_location="cpu",
+            weights_only=True)
 
+        encoder = pe.CLIP.from_config(
+            config["scene_embedding"]["PE"]["model_name"],
+            pretrained=True,
+            checkpoint_path=config["scene_embedding"]["PE"]["path_to_pretrained_encoder_weights"],
+        )
+
+        self.model = Clip4Clip(
+            base_encoder_module=encoder,
+            preprocess=transforms.get_image_transform(encoder.image_size),
+            embedding_dim=encoder.visual.output_dim,
+            tokenizer=transforms.get_text_tokenizer(encoder.context_length),
+            image_dim=(encoder.image_size, encoder.image_size),
+        )
+
+        self.model.load_state_dict(checkpoint["model_state_dict"])
+
+        self.model.to(self.device)
         self.model.eval()
 
-        self.tokenizer = transforms.get_text_tokenizer(self.model.context_length)
-
-        self._embedding_length = self.model.visual.output_dim
+        self.tokenizer = self.model.tokenizer
+        self._embedding_length = self.model.embedding_dim
 
     @property
     def embedding_length(self) -> int:
@@ -43,7 +64,7 @@ class Clip4ClipTextEncoder(TextEncoder):
         tokens = self.tokenizer([query]).to(self.device)
 
         with torch.inference_mode():
-            features = self.model.encode_text(tokens, normalize=True)
+            features = self.model.encode_text(tokens)
             return features[0].float().cpu().numpy()
 
 class PlaceHolderTextEncoder(TextEncoder):

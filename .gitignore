@@ -9,3 +9,7 @@ __pycache__
 *.log
 BBC
 config.py
+*.npy
+*.pt
+*log.txt
+*logfile.txt
