@@ -14,6 +14,9 @@ timm
 huggingface-hub
 ftfy
 regex
-
 git+https://github.com/luyug/GradCache.git
 tqdm
+
+insightface==2.1
+scikit-image<2.2
+onnxruntime-gpu==1.20.2
