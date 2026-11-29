@@ -36,7 +36,7 @@ logging.basicConfig(filename=config["logging_path"],
                      format='%(asctime)s %(levelname)s [%(name)s]: %(message)s',
                      filemode='w') # 'a' adds to file, 'w' overwrites
 
-def __read_database__():
+def read_search_database():
     database_path = config["json_database_path"]
     logger.info("Reading database for %s", database_path)
 
@@ -50,37 +50,16 @@ def __read_database__():
     )
     return stacked_embeddings, data, ranges
 
-def __filename_from_index__(index: int, ranges: tuple[int, int, str]) -> str:
-    i = bisect_right(ranges, (index, float("inf"), "")) - 1
 
-    if i >= 0:
-        start, end, filename = ranges[i]
-        if start <= index < end:
-            return filename
-
-    return None
-
-
-def main():
-    dataset_path = config["database_path"]
-    assert os.path.isdir(dataset_path), f"Path to database not found: {dataset_path}"
-
-    textencoder = text_embed_init()
-
-    stacked_embeddings, data, ranges = __read_database__()
-
-    query = input(f"{config['query_message']}: ")
-
-    assert len(query) > 0, "Query must not be empty"
-
-    print(f"your query: {query}")
-
-    text_embedding = textencoder.encode_query(query)
-
+def rank_matches(stacked_embeddings, text_embedding, ranges):
+    """Return (filename, local scene index, score) in descending score order."""
+    num_candidates = config["num_candidates_coarse_search"]
+    if num_candidates <= 0:
+        raise ValueError("num_candidates_coarse_search must be positive")
     started_at = perf_counter()
 
     top_candidates, top_scores = coarse_search(
-        stacked_embeddings, text_embedding, config["num_candidates_coarse_search"]
+        stacked_embeddings, text_embedding, min(num_candidates, len(stacked_embeddings))
     )
 
     if len(top_candidates) != len(top_scores):
@@ -93,18 +72,16 @@ def main():
     )
 
     started_at = perf_counter()
-    video_offsets = {filename: start for start, end, filename in ranges}
     ranked_matches = []
 
     for candidate, score in zip(top_candidates, top_scores):
         global_index = int(candidate)
-        filename = __filename_from_index__(global_index, ranges)
-
-        if filename is None:
+        i = bisect_right(ranges, (global_index, float("inf"), "")) - 1
+        if i < 0 or global_index >= ranges[i][1]:
             raise IndexError(f"Candidate index {global_index} is outside ranges")
 
-        scene_idx = global_index - video_offsets[filename]
-        ranked_matches.append((filename, scene_idx, float(score)))
+        start, _, filename = ranges[i]
+        ranked_matches.append((filename, global_index - start, float(score)))
 
     logger.info(
         "Mapped %d global indices to video scenes in %.1fs",
@@ -112,14 +89,34 @@ def main():
         perf_counter() - started_at,
     )
 
-    ranked_matches.sort(key=lambda match: match[2], reverse=True)
-
     for filename, scene_idx, score in ranked_matches:
         logger.info("candidate from %s, scene %d, similarity score %.4f\n", filename,
                     scene_idx, score)
 
+    return ranked_matches
+
+
+def main():
+    dataset_path = config["database_path"]
+    assert os.path.isdir(dataset_path), f"Path to database not found: {dataset_path}"
+
+    textencoder = text_embed_init()
+    stacked_embeddings, data, ranges = read_search_database()
+
+    query = input(f"{config['query_message']}: ")
+    assert len(query) > 0, "Query must not be empty"
+    print(f"your query: {query}")
+
+    text_embedding = textencoder.encode_query(query)
+    ranked_matches = rank_matches(stacked_embeddings, text_embedding, ranges)
+
     start_at = perf_counter()
-    __export_matches__(dataset_path, data, ranked_matches)
+    output_path = Path.cwd() / "debug_all_matches.mp4"
+    num_clips = export_matches(dataset_path, data, ranked_matches, output_path)
+    if num_clips:
+        print(f"Saved {num_clips} matched scenes to: {output_path}")
+    else:
+        print("No matched frames to export.")
     logger.info("Exporting matches took %.1fs", perf_counter() - start_at)
 
     return 0
@@ -283,8 +280,7 @@ def __matched_frames__(dataset_path, data, ranked_matches, use_fine_search=False
                 process.wait()
 
 
-def __export_matches__(dataset_path, data, ranked_matches, workers=config["num_candidates_coarse_search"]):
-    output_path = Path.cwd() / "debug_all_matches.mp4"
+def export_matches(dataset_path, data, ranked_matches, output_path):
     output_fps = config["dataset_fps"]
     width, height = 1280, 720
     dataset_path = Path(dataset_path).resolve()
@@ -309,8 +305,7 @@ def __export_matches__(dataset_path, data, ranked_matches, workers=config["num_c
         jobs.append((rank, video_path, start, stop, fps_by_video[filename], score))
 
     if not jobs:
-        print("No matched frames to export.")
-        return
+        return 0
 
     with TemporaryDirectory(dir=output_path.parent) as temp_dir:
         workdir = Path(temp_dir)
@@ -346,7 +341,7 @@ def __export_matches__(dataset_path, data, ranked_matches, workers=config["num_c
             )
             return clip
 
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
             clips = list(pool.map(encode_scene, jobs))
 
         (workdir / "clips.txt").write_text(
@@ -364,7 +359,7 @@ def __export_matches__(dataset_path, data, ranked_matches, workers=config["num_c
         )
         (workdir / "joined.mp4").replace(output_path)
 
-    print(f"Saved {len(clips)} matched scenes to: {output_path}")
+    return len(clips)
 
 
 if __name__ == "__main__":

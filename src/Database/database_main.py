@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 import sys
 from tqdm import tqdm
@@ -78,17 +79,64 @@ def __boundary_detection(
     return result
 
 
+def video_filenames(database_path, split_path=None):
+    """Return available video filenames, in split order when a split is supplied."""
+    videos = [
+        path.name
+        for path in Path(database_path).iterdir()
+        if not path.name.startswith("._")
+        and path.suffix.lower() == ".mp4"
+        and path.is_file()
+    ]
+    if split_path is None:
+        return videos
+
+    with split_path.open(encoding="utf-8-sig") as split:
+        entries = [line.strip() for line in split if line.strip()]
+    if not entries:
+        raise ValueError(f"Video split is empty: {split_path}")
+
+    filenames = list(
+        dict.fromkeys(
+            entry if entry.lower().endswith(".mp4") else f"{entry}.mp4"
+            for entry in entries
+        )
+    )
+    video_names = set(videos)
+    missing = [name for name in filenames if name not in video_names]
+    if missing:
+        raise ValueError(
+            f"{split_path}: {len(missing)} videos missing from {database_path} "
+            f"(first: {', '.join(missing[:5])})"
+        )
+    return filenames
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Build the scene embedding database.")
+    parser.add_argument(
+        "--split", type=Path, help="Text file with one video ID or .mp4 filename per line."
+    )
+    args = parser.parse_args()
+
     param = {
         "data_dir": Path(Path.cwd()),
         "seed": config["seed"],
+        "split": args.split,
     }  # path to current folder
     start = time.perf_counter()
     logger.info("Run started with config: %s", param)
 
     database_path = config["database_path"]
     assert os.path.isdir(database_path), f"Path to database not found: {database_path}"
-    directory = os.fsencode(database_path)
+    try:
+        filenames = video_filenames(database_path, args.split)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if not filenames:
+        parser.error(f"No MP4 videos found in {database_path}")
+    if config["debug"]:
+        filenames = filenames[:1]
 
     np.random.seed(config["seed"])
 
@@ -97,19 +145,10 @@ def main():
     scene_embedding_model = embed_scene_init()
     SBD_model = SBD_init()
 
-    dataset_dir = [os.listdir(directory)[0]]
-    if not config["debug"]:
-        dataset_dir = os.listdir(directory)
-
     file_bar = tqdm(
-        total=len(dataset_dir), desc="Total Videos", unit="file", position=0
+        total=len(filenames), desc="Total Videos", unit="file", position=0
     )
-    for file in dataset_dir:
-        filename = os.fsdecode(file)
-        if filename.startswith("._") or not filename.lower().endswith(".mp4"):
-            logger.info("Skipping video directory entry: %s", filename)
-            file_bar.update(1)
-            continue
+    for filename in filenames:
         file_bar.set_postfix_str(filename)
         database[filename] = __init_database_element__()
 

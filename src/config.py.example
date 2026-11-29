@@ -20,6 +20,11 @@ config = {
     "video_frame_ram_gb": 24.0,
     "query_message": "what would you like to search for today?\n",
     "num_candidates_coarse_search": 20,
+    "query_test": {
+        "split_path": "/path/to/split",  # Text file with one video ID per line.
+        "annotations_path": "/path/to/annotations.json",
+        "export_dir": None,  # Set a directory to save one MP4 per query.
+    },
     "seed": 67,
     "debug": False,
     "do_semantic_scene_segmentation": False,
@@ -65,6 +70,5 @@ config = {
                 "model_name": "PE-Core-B16-224",
                 "path_to_pretrained_encoder_weights": "/path/to/weights/PE-Core-B16-224.pt"
             }
-        }
-    },
+        },
 }
