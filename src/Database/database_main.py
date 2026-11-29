@@ -135,7 +135,10 @@ def build_split(split_path, filenames, scene_embedding_model, sbd_model):
     ):
         staged_video = Path(video_dir) / video_path.name
         with tqdm(source_paths, desc="Concatenating", unit="video") as progress:
-            source_videos = concatenate_videos(progress, staged_video, config["dataset_fps"])
+            source_videos = concatenate_videos(
+                progress, staged_video, config["dataset_fps"],
+                timing=config.get("concatenated_split_timing"),
+            )
         scenes, embeddings, frame_count = index_video(staged_video, scene_embedding_model, sbd_model)
         if frame_count != source_videos[-1][2]:
             raise ValueError(f"Decoded {frame_count} frames but expected {source_videos[-1][2]}")
@@ -159,14 +162,22 @@ def build_split(split_path, filenames, scene_embedding_model, sbd_model):
 def main():
     parser = argparse.ArgumentParser(description="Build the scene embedding database.")
     parser.add_argument(
-        "--split", type=Path, help="Concatenate and index the videos listed in this text file."
+        "--use_split",
+        action="store_true",
+        help='Concatenate and index the videos in config["query_test"]["split_path"].',
     )
     args = parser.parse_args()
+
+    split_path = None
+    if args.use_split:
+        split_path = config.get("query_test", {}).get("split_path")
+        if not split_path:
+            parser.error('--use_split requires config["query_test"]["split_path"].')
 
     param = {
         "data_dir": Path(Path.cwd()),
         "seed": config["seed"],
-        "split": args.split,
+        "split": split_path,
     }  # path to current folder
     start = time.perf_counter()
     logger.info("Run started with config: %s", param)
@@ -174,20 +185,20 @@ def main():
     database_path = config["database_path"]
     assert os.path.isdir(database_path), f"Path to database not found: {database_path}"
     try:
-        filenames = video_filenames(database_path, args.split)
+        filenames = video_filenames(database_path, split_path)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if not filenames:
         parser.error(f"No MP4 videos found in {database_path}")
-    if config["debug"] and args.split is None:
+    if config["debug"] and split_path is None:
         filenames = filenames[:1]
 
     np.random.seed(config["seed"])
 
     scene_embedding_model = embed_scene_init()
     sbd_model = SBD_init()
-    if args.split is not None:
-        build_split(args.split, filenames, scene_embedding_model, sbd_model)
+    if split_path is not None:
+        build_split(split_path, filenames, scene_embedding_model, sbd_model)
     else:
         database = {}
         with tqdm(total=len(filenames), desc="Total Videos", unit="file") as progress:

@@ -26,7 +26,18 @@ def _encode_clip(source, output, frame_filter):
     return counts[-1]
 
 
-def _join_clips(sources, output_path, fps, frame_filter):
+def concatenate_videos(sources, output_path, fps, *, timing):
+    """Join the source videos and return their half-open intervals in output frames."""
+    fps = Fraction(str(fps)).limit_denominator()
+    if fps <= 0:
+        raise ValueError("dataset_fps must be positive")
+    if timing == "frames":
+        frame_filter = f"settb={1 / fps},setpts=N,fps={fps}"
+    elif timing == "playback_speed":
+        frame_filter = f"setpts=PTS-STARTPTS,fps={fps}"
+    else:
+        raise ValueError('Set concatenated_split_timing to "frames" or "playback_speed" in src/config.py')
+
     source_ranges = []
     with TemporaryDirectory(dir=output_path.parent) as temp_dir:
         workdir = Path(temp_dir)

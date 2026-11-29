@@ -56,7 +56,7 @@ def main():
         raise SystemExit(f"Could not read split {split_path}: {error}") from error
     queries = read_queries(split_videos, annotations_path)
     video_path, database_path = split_output_paths(config, split_path)
-    build_instruction = f"Build the split first with database_main.py --split {split_path}"
+    build_instruction = "Build the split first with database_main.py --use_split"
     if not database_path.parent.is_dir():
         raise SystemExit(build_instruction)
 
@@ -82,7 +82,7 @@ def evaluate_split(config, settings, split_videos, queries, video_path, database
     try:
         stacked_embeddings, data, ranges = read_search_database(database_path, include_sources=True)
     except FileNotFoundError as error:
-        raise SystemExit(f"Build the split with database_main.py --split {settings['split_path']}") from error
+        raise SystemExit("Build the split first with database_main.py --use_split") from error
     if set(data) != {video_path.name}:
         raise SystemExit(f"Expected only {video_path.name} in {database_path}")
     scenes, _, sources = data[video_path.name]

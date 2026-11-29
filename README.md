@@ -89,11 +89,15 @@ be output.
 
 Set `config["query_test"]["split_path"]` and `config["query_test"]["annotations_path"]`
 in `src/config.py`. The split lists one video ID per line, and each caption in the
-annotations JSON references a video through `image_id`. Use the same split file
-for both commands.
+annotations JSON references a video through `image_id`. Both commands read the
+split path from the config.
+
+Set `config["concatenated_split_timing"]` to `"frames"` to keep every source
+frame or `"playback_speed"` to resample clips to `dataset_fps` at their original
+speed. Both options produce a constant-rate MP4.
 
 ```sh
-python3 src/Database/database_main.py --split /path/to/train.txt
+python3 src/Database/database_main.py --use_split
 python3 src/Query/query_test.py
 ```
 

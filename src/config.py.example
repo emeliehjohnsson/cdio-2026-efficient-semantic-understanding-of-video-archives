@@ -16,6 +16,7 @@ config = {
     # Run settings
     # ----------------------------
     "dataset_fps": float(30),
+    "concatenated_split_timing": None,  # Choose "frames" or "playback_speed".
     # Raw RGB pixel budget per batch, in decimal GB, after resizing large frames
     # to 256x256. At that size, 1 GB holds 5086 frames (256 * 256 * 3 bytes each).
     # Leave extra RAM for decoding an original frame, Pillow/Python and modules.
