@@ -37,6 +37,19 @@ as before. Run the existing regression checks with:
 python3 -m unittest discover -s tests -v
 ```
 
+## Database building
+
+After setting up the config properly with correct paths, run database_main.py.
+Note that for a long dataset this can take some time (MSRVTT ~ 3 hours), after this
+is done run from Utils database_utils.py, this will reformat the .json database file
+into a separete .npy and .index.json. .npy stores all the embeddings stacked and
+.index.json is used to index video file names to the correct rows in the .npy file.
+
+After a database is built query_main.py can be ran, if everything went right in the 
+database building this should work without any issues, make sure to configure 
+max_num_candidates_coarse_search to match the max number of videos that should
+be output.
+
 ## SBD dataset evaluation
 
 Run `python3 src/Database/SBD/SBD_test.py` after installing the requirements.
