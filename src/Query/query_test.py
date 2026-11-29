@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+from tqdm import tqdm
+
 OVERLAP_RANKS = (1, 5, 10)
 
 
@@ -92,50 +94,27 @@ def evaluate_split(config, settings, split_videos, queries, video_path, database
 
     textencoder = text_embed_init()
     overlap_totals = dict.fromkeys(OVERLAP_RANKS, 0.0)
-    num_candidates = max(config["num_candidates_coarse_search"], max(OVERLAP_RANKS))
+    max_rank = max(OVERLAP_RANKS)
+    num_candidates = max(config["num_candidates_coarse_search"], max_rank)
 
-    for query_number, (line_number, video_id, annotation_id, query) in enumerate(
-        queries, start=1
-    ):
-        embedding = textencoder.encode_query(query)
-        ranked_matches = rank_matches(
-            stacked_embeddings, embedding, ranges, num_candidates=num_candidates
-        )
-
-        matches = []
-        for filename, scene_index, score in ranked_matches:
-            start, stop = scenes[scene_index]
-            matches.append(
-                {
-                    "filename": filename,
-                    "scene_index": scene_index,
-                    "start_frame": start,
-                    "stop_frame_exclusive": stop,
-                    "score": score,
-                    "overlap_score": shot_overlap(start, stop, *source_ranges[video_id]),
-                }
+    with tqdm(queries, desc="Evaluating queries", unit="query") as progress:
+        for query_number, (_, video_id, _, query) in enumerate(progress, start=1):
+            embedding = textencoder.encode_query(query)
+            ranked_matches = rank_matches(
+                stacked_embeddings, embedding, ranges, num_candidates=num_candidates
             )
 
-        overlaps = [match["overlap_score"] for match in matches]
-        best_overlap = {k: max(overlaps[:k], default=0.0) for k in OVERLAP_RANKS}
-        for k, overlap in best_overlap.items():
-            overlap_totals[k] += overlap
+            source_start, source_stop = source_ranges[video_id]
+            overlaps = []
+            for _, scene_index, _ in ranked_matches[:max_rank]:
+                start, stop = scenes[scene_index]
+                overlaps.append(shot_overlap(start, stop, source_start, source_stop))
+            for k in OVERLAP_RANKS:
+                overlap_totals[k] += max(overlaps[:k], default=0.0)
 
-        result = {
-            "type": "query",
-            "line_number": line_number,
-            "video_id": video_id,
-            "annotation_id": annotation_id,
-            "query": query,
-            "matches": matches,
-            "best_overlap_at_k": best_overlap,
-        }
-        if export_dir is not None:
-            output_path = export_dir / f"query_{query_number:06d}.mp4"
-            if export_matches(video_path.parent, data, ranked_matches, output_path):
-                result["video_export"] = str(output_path)
-
-        print(json.dumps(result, ensure_ascii=False), flush=True)
+            if export_dir is not None:
+                output_path = export_dir / f"query_{query_number:06d}.mp4"
+                export_matches(video_path.parent, data, ranked_matches, output_path)
 
     summary = {
         "type": "summary",

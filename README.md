@@ -109,9 +109,9 @@ on the host. Create that host directory before opening the container.
 SBD processes the combined video in RAM-sized batches. Shots can span multiple
 source videos within a batch. The database records the frame range of each
 source video in the combined MP4. For each caption, the evaluator ranks shots by
-embedding similarity and reports the fraction of each shot's frames from the
-caption's source video as `overlap_score`. The last JSON line reports the mean
-across captions of their best overlap among the top 1, 5, and 10 shots. Set
+embedding similarity and scores each shot by the fraction of its frames from the
+caption's source video. The evaluator shows a progress bar and prints one JSON
+summary with the mean best overlap across captions within the top 1, 5, and 10 shots. Set
 `config["query_test"]["export_dir"]` to export the ranked shots as MP4s.
 
 ## SBD dataset evaluation
