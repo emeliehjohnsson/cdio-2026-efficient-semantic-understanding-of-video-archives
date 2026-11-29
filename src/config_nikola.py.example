@@ -62,4 +62,17 @@ config = {
             "path_to_pretrained_encoder_weights": "/datasets/models/weights/PE-Core-B16-224.pt"
         }
     },
+    "face": {
+        "method": "insightface",  # Valid choices: placeholder, insightface
+        "insightface": {
+            "model_name": "buffalo_l",  # buffalo_l (good) or buffalo_s (cheap)
+            "model_dir": "/datasets/models/insightface",  # must contain models/<model_name>/*.onnx
+            "det_size": 640,
+            "gpu": 0,  # GPU index, -1 for CPU
+        },
+        "sample_every_n_frames": 25, # Match with the fps for the video for 1fps sampling
+        "min_det_score": 0.6, # Insightface will already drop faces below 0.5
+        "min_face_size": 20, # Shortest allowed side of the face box (basically discard too small face detections)
+        "output_dir": "/workspaces/app/DB/faces",
+    },
 }
