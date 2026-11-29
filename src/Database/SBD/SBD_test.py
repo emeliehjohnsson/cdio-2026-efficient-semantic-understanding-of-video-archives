@@ -40,7 +40,10 @@ from Database.SBD.SBD import SBD_init
 from Utils.read_video_frames import read_video_frame_batches
 
 # Evaluation options. Relative paths are resolved from the project root.
-DATASET_PATH = "dataset/BBC"
+# None: use config["database_path"], or the folder above it if it points at Videos/.
+DATASET_PATH = None
+# Number of videos to evaluate, None evaluates all of them.
+MAX_VIDEOS = None
 SBD_METHOD = config["SBD"]["method"]
 RAM_GB = config["video_frame_ram_gb"]
 
@@ -225,9 +228,9 @@ def evaluate_dataset(dataset_path: str | Path) -> DetectionCounts:
     """
     totals = DetectionCounts()
     pairs = pair_videos_and_labels(dataset_path)
+    if MAX_VIDEOS is not None:
+        pairs = pairs[:MAX_VIDEOS]
     for index, (video, labels) in enumerate(pairs, 1):
-        if index > 1:
-            break
         shots = read_shot_labels(labels)
         reference = [start for start, _ in shots[1:]]
         print(
@@ -248,7 +251,14 @@ def evaluate_dataset(dataset_path: str | Path) -> DetectionCounts:
 
 def main() -> None:
     """Print dataset precision, recall and F1 at ±1-frame matching tolerance."""
-    dataset_path = config["database_path"]
+    if DATASET_PATH is None:
+        dataset_path = Path(config["database_path"])
+        if dataset_path.name == "Videos":
+            dataset_path = dataset_path.parent
+    else:
+        dataset_path = Path(DATASET_PATH)
+        if not dataset_path.is_absolute():
+            dataset_path = PROJECT_ROOT / dataset_path
     print(
         f"Dataset: {dataset_path}\nSBD method: {SBD_METHOD}; batch budget: {RAM_GB} GB"
     )
